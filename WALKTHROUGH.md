@@ -6,7 +6,37 @@ what each piece does, how it works, and why each decision was made.
 - **Day 1 (09-12-2026):** environment setup (Python, PaddleOCR, models, smoke tests)
 - **Day 2 (10-12-2026):** Layer 1, the document parser, plus tests and one bug fix
 - **Day 2, later (10-12-2026):** Layer 2, gating and validation (section 6)
-- **Day 2, evening (10-12-2026):** a local web UI for Layers 1 + 2 (section 7)
+- **Day 2, evening (10-12-2026):** a test on 17 realistic documents, Layer 2
+  fixes from it (section 6.9), and a local web UI for Layers 1 + 2 (section 7)
+
+### Where things stand now
+
+| Piece | State | Tests |
+|---|---|---|
+| Environment (Python 3.11, PaddleOCR CPU, 2 small OCR models) | Done, works offline | `check_environment.py`: 19/19 |
+| Layer 1: parsing | Done | 27 |
+| Layer 2: gating and validation (rules `2026.12.10-2`) | Done, tuned once on realistic documents | 47 |
+| Web UI (`python -m app.web --open`) | Done | 18 |
+| Layer 3: extraction | Not started | - |
+
+**92 tests, all passing.** Everything is committed on `main`
+(single branch).
+
+### Change log
+
+| # | Change | Where |
+|---|---|---|
+| 1 | Environment set up: venv, PaddlePaddle 3.2.2 CPU, PaddleOCR 3.8, PP-OCRv5 mobile models in `models/`, check and smoke-test scripts | Section 2 |
+| 2 | Layer 1 parser: file type from bytes, native text or OCR per page, boxes, tables, ok/partial/failed | Section 3 |
+| 3 | Fix: the `engines` field depended on what was parsed earlier in the same run; now it only reflects this document (`ocr_applied` flag) | Section 5 |
+| 4 | Layer 2: rule-based type with evidence, content checks, quality score, status and route | Section 6 |
+| 5 | Fixes while building Layer 2: `Invoice Number:` was taken as a title; contract "entered into on ..." dates were missed | Section 6.3, 6.4 |
+| 6 | 17 realistic fictional test documents + answer key + scoring script (`tests/make_realistic_samples.py`, `tests/evaluate_samples.py`) | Section 6.9 |
+| 7 | Layer 2 fixes from that test: two documents in one PDF flagged; `CASH / CREDIT BILL` = invoice; PO supplier never taken from the letterhead; totals from table rows; item table vs header grid; label variants; clearer message for unreadable scans. Score 13/17 -> 15/17 | Section 6.9 |
+| 8 | Local web UI: upload, type + evidence, checks, issues, page viewer with highlighted boxes, re-run, delete | Section 7 |
+
+Git history: `5ad39b8` Layer 2, `22a4387` test-document scripts,
+`33d7989` Layer 2 fixes, `033f4a3` web UI.
 
 ---
 
@@ -14,11 +44,13 @@ what each piece does, how it works, and why each decision was made.
 
 DocMind AI will read business documents (invoices, purchase orders,
 contracts, resumes, scans, photos) and turn them into structured JSON.
-It has three layers:
+It has three layers, and a web UI in front of the first two:
 
 ```
   Your file (PDF / JPG / PNG ...)
         |
+        |   dropped into the WEB UI (section 7)  <-- BUILT
+        |   or given to the command line
         v
 +-----------------------+
 | Layer 1: PARSING      |   <-- BUILT (Day 2)
@@ -652,12 +684,17 @@ what type it is and why, what's missing, and where it goes next.
 
 ### 7.1 Start it
 
+In a PowerShell terminal (in VS Code: **Terminal → New Terminal**):
+
 ```powershell
 cd D:\DocMindAI
 .\.venv\Scripts\python.exe -m app.web --open      # opens http://127.0.0.1:8000
 ```
 
-Stop it with **Ctrl+C**. Options: `--port 8080`, `--max-upload-mb 100`.
+Keep the terminal open while you use it; stop it with **Ctrl+C**. If the
+browser doesn't open, go to http://127.0.0.1:8000 yourself.
+
+Options: `--port 8080` (if 8000 is already in use), `--max-upload-mb 100`.
 
 ### 7.2 Privacy and memory
 
