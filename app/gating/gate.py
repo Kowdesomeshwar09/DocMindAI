@@ -14,7 +14,7 @@ import json
 from pathlib import Path
 from typing import Optional
 
-from app.gating.classifier import classify
+from app.gating.classifier import classify, detect_page_titles
 from app.gating.config import RULES_VERSION, GatingConfig
 from app.gating.quality import assess_quality
 from app.gating.schemas import GatingResult, Issue
@@ -32,6 +32,16 @@ def gate_document(parsed: ParsedDocument, config: Optional[GatingConfig] = None)
     fields = validate_fields(parsed, doc_type)
     quality, issues = assess_quality(parsed, doc_type, fields, cfg)
     rejected = any(i.severity == "critical" for i in issues)
+
+    page_titles = detect_page_titles(parsed, cfg)
+    title_types = {t for t, _ in page_titles}
+    if not rejected and len(title_types) > 1:
+        listing = "; ".join(f"page {e.page_number}: {t} ('{e.matched_text}')" for t, e in page_titles)
+        issues.append(Issue(
+            code="multiple_documents_suspected", severity="error",
+            pages=sorted({e.page_number for _, e in page_titles}),
+            message=f"Different document titles on different pages ({listing}). The file may contain "
+                    f"more than one document; split it before extraction."))
 
     if not rejected:
         if cls.is_ambiguous:
@@ -93,6 +103,7 @@ def gate_document(parsed: ParsedDocument, config: Optional[GatingConfig] = None)
         suggested_extractor=extractor,
         requires_manual_review=status == "needs_review",
         review_reasons=review_reasons,
+        page_titles=[e for _, e in page_titles],
         page_references=sorted(evidence_pages),
         pages_total=parsed.page_count,
     )

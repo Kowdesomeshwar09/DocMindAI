@@ -76,6 +76,24 @@ def score_types(doc: ParsedDocument, cfg: GatingConfig) -> list[TypeScore]:
     return [s for s in ranked if s.score > 0]
 
 
+def detect_page_titles(doc: ParsedDocument, cfg: GatingConfig) -> list[tuple[str, Evidence]]:
+    """The first document title (title rules) found at the top of EACH page.
+
+    Used to spot files holding more than one document, e.g. a PO on page 1
+    and an invoice on page 2. Returns (document_type, evidence) per page.
+    """
+    title_rules = [r for r in RULES if r.scope == "title"]
+    found: list[tuple[str, Evidence]] = []
+    for page in text_pages(doc):
+        endpos = len(head_lines(page, cfg.title_lines))
+        for rule in title_rules:
+            m = rule.pattern.search(page.text, 0, endpos)
+            if m:
+                found.append((rule.doc_type, make_evidence(page, m, rule.id, rule.description, weight=rule.weight)))
+                break
+    return found
+
+
 def classify(doc: ParsedDocument, cfg: GatingConfig) -> Classification:
     candidates = score_types(doc, cfg)
     if not candidates:

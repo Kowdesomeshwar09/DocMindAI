@@ -15,7 +15,7 @@ import pytest
 from app.gating import GatingConfig, GatingResult, gate_document
 from app.gating.__main__ import main as gating_cli
 from app.parser import parse_document
-from app.parser.schemas import PageResult, ParsedDocument, TextBlock
+from app.parser.schemas import PageResult, ParsedDocument, TableData, TextBlock
 from tests.conftest import text_image
 
 # --------------------------------------------------------------- documents
@@ -101,8 +101,10 @@ Amount Due: 1,200.00"""
 
 
 def make_doc(pages: list[str], method: str = "native", confidence: float | None = None,
-             methods: list[str] | None = None, status: str = "ok", name: str = "doc.pdf") -> ParsedDocument:
-    """Build a Layer 1 ParsedDocument from text (one block per line)."""
+             methods: list[str] | None = None, status: str = "ok", name: str = "doc.pdf",
+             tables: dict[int, list[list[list[str | None]]]] | None = None) -> ParsedDocument:
+    """Build a Layer 1 ParsedDocument from text (one block per line).
+    tables: {page_index: [table_rows, ...]} attached as Layer 1 TableData."""
     page_results = []
     for i, text in enumerate(pages):
         m = methods[i] if methods else method
@@ -117,7 +119,10 @@ def make_doc(pages: list[str], method: str = "native", confidence: float | None 
             text=text if usable else "", char_count=len(text) if usable else 0,
             blocks=blocks if usable else [], ocr_applied=src == "ocr",
             ocr_mean_confidence=conf if usable else None,
-            error="boom" if m == "error" else None))
+            error="boom" if m == "error" else None,
+            tables=[TableData(table_index=k, bbox=(36, 300, 559, 400), n_rows=len(rows),
+                              n_cols=max(len(r) for r in rows), rows=rows)
+                    for k, rows in enumerate((tables or {}).get(i, []))]))
     return ParsedDocument(file_name=name, file_path=f"C:/fake/{name}", sha256="ab" * 32,
                           file_type="pdf", status=status, page_count=len(pages),
                           pages_parsed=len(pages), pages=page_results)
@@ -369,6 +374,146 @@ def test_json_roundtrip():
                 "quality_score", "missing_fields", "warnings", "routing_target",
                 "classification_evidence", "page_references"):
         assert key in data
+
+
+# ------------------------------------- regressions from the realistic-sample evaluation
+def test_two_documents_in_one_file_flagged():
+    """A PO on page 1 and an invoice on page 2 must not be silently routed as a PO."""
+    r = gate_document(make_doc([PURCHASE_ORDER, INVOICE]))
+    issue = next(i for i in r.warnings if i.code == "multiple_documents_suspected")
+    assert issue.severity == "error" and issue.pages == [1, 2]
+    assert "purchase_order" in issue.message and "invoice" in issue.message
+    assert r.validation_status == "needs_review" and r.routing_target == "manual_review"
+    assert [e.matched_text for e in r.page_titles] == ["PURCHASE ORDER", "TAX INVOICE"]
+
+
+def test_repeated_title_on_every_page_is_one_document():
+    page2 = "TAX INVOICE\nInvoice No: BOS/2026/118 (continued)\nGrand Total: INR 10,148.00"
+    r = gate_document(make_doc([INVOICE, page2]))
+    assert not any(i.code == "multiple_documents_suspected" for i in r.warnings)
+
+
+SHOP_BILL = """SAI KRUPA MEDICAL & GENERAL STORES
+Shop 3, Station Road, Nashik 422001
+CASH / CREDIT BILL
+Bill No. : 7781
+Date : 02/12/2026
+Customer : Mr. Anil Deshpande
+Paracetamol 650mg Tab (15)  2  32.50  65.00
+Gross Amt : 393.00
+Net Amount : 373.35"""
+
+
+def test_cash_bill_is_an_invoice():
+    r = gate_document(make_doc([SHOP_BILL]))
+    assert r.detected_document_type == "invoice", r.classification_explanation
+    titles = [e.matched_text for e in r.classification_evidence if e.rule_id == "invoice.title"]
+    assert titles == ["CASH / CREDIT BILL"]
+    number = next(f for f in r.field_checks if f.name == "invoice_number")
+    assert number.evidence[0].matched_text == "Bill No. : 7781"
+    # The title "...BILL" on one line + "Date :" on the next is NOT a "Bill Date" label.
+    date = next(f for f in r.field_checks if f.name == "invoice_date")
+    assert date.evidence[0].matched_text == "Date : 02/12/2026" and "generic" in date.note
+
+
+@pytest.mark.parametrize("line", ["Bill To: Acme Ltd", "Bill of Materials", "Phone Bill payment reminder sent"])
+def test_bill_title_needs_a_whole_bill_title_line(line):
+    r = gate_document(make_doc([line + "\nSome other text that is long enough to be meaningful here."]))
+    assert not any(e.rule_id == "invoice.title" for c in r.candidate_types for e in c.evidence)
+
+
+LETTER_PO = """CITYCARE CLINICS PVT LTD
+PURCHASE ORDER
+P.O. No. : CC/PO/2026/77
+P.O. Date : 18.11.2026
+To,
+M/s Shree Ganesh Electricals
+Plot 14, MIDC Bhosari, Pune
+Item Description  Qty  Unit Rate  Value
+LED Panel Light 36W  40  1,150.00  46,000.00"""
+
+
+def test_po_supplier_under_to_comma():
+    r = gate_document(make_doc([LETTER_PO]))
+    supplier = next(f for f in r.field_checks if f.name == "supplier")
+    assert supplier.found
+    assert "M/s Shree Ganesh Electricals" in supplier.evidence[0].matched_text
+    assert "CITYCARE" not in supplier.evidence[0].matched_text  # not the buyer's letterhead
+
+
+def test_po_supplier_not_taken_from_letterhead():
+    text = LETTER_PO.replace("To,\nM/s Shree Ganesh Electricals\n", "")
+    r = gate_document(make_doc([text]))
+    assert "supplier" in r.missing_fields
+
+
+TALLY_INVOICE = """Tax Invoice
+Shree Ganesh Electricals
+GSTIN/UIN: 27ABJPG4821K1Z3
+Invoice No.
+SGE/2026-27/0412
+Dated
+27-Nov-2026
+Mode/Terms of Payment
+30 Days
+Buyer (Bill to)
+Orchid Valley Hospital Pvt Ltd
+Sl  Description of Goods  Quantity  Rate  Amount
+1  LED Panel Light 36W  40 Nos  1,150.00  46,000.00
+Total
+50 Nos
+Rs. 60,652.00
+Amount Chargeable (in words)"""
+TALLY_TABLES = {0: [
+    [["Shree Ganesh Electricals", "Invoice No.", "Dated"], ["GSTIN/UIN: 27ABJPG4821K1Z3", "Delivery Note", "Mode"]],
+    [["Sl", "Description of Goods", "Quantity", "Rate", "Amount"],
+     ["1", "LED Panel Light 36W", "40 Nos", "1,150.00", "46,000.00"],
+     ["", "Total", "50 Nos", "", "Rs. 60,652.00"]],
+]}
+
+
+def test_tally_invoice_fields():
+    r = gate_document(make_doc([TALLY_INVOICE], tables=TALLY_TABLES))
+    fields = {f.name: f for f in r.field_checks}
+    assert r.missing_fields == []
+    assert fields["total_amount"].evidence[0].matched_text == "Rs. 60,652.00"
+    assert "table row" in fields["total_amount"].note
+    assert fields["supplier_or_customer"].evidence[0].matched_text.startswith("Bill to)")
+    assert fields["supplier_or_customer"].note is None  # found via the label, not the company fallback
+    assert fields["tax_id"].found and fields["due_date_or_payment_terms"].found
+    # the header-box grid is NOT taken as the line-item table
+    assert fields["line_items"].evidence[0].matched_text == "Description of Goods"
+    assert_evidence_is_real(r, make_doc([TALLY_INVOICE], tables=TALLY_TABLES))
+
+
+def test_resume_profile_and_employment_headings():
+    text = RESUME.replace("Professional Summary", "PROFILE").replace("Work Experience", "EMPLOYMENT")
+    r = gate_document(make_doc([text]))
+    headings = {e.matched_text for e in r.classification_evidence if e.rule_id == "resume.sections"}
+    assert {"PROFILE", "EMPLOYMENT"} <= headings
+
+
+def test_unreadable_scan_message():
+    r = gate_document(make_doc(["T 色"], method="ocr", confidence=0.34))
+    assert r.validation_status == "rejected"
+    assert r.warnings[0].code == "unreadable_scan"
+    assert "rescan" in r.warnings[0].message and "0.34" in r.warnings[0].message
+
+
+QUOTE = """Shree Ganesh Electricals
+GSTIN: 27ABJPG4821K1Z3
+QUOTATION
+Quotation No : SGE/Q/2026/233
+Date : 12.11.2026
+Valid Till : 12.12.2026
+Description  Qty  Rate  Amount
+LED Panel Light 36W  40  1,150.00  46,000.00
+Grand Total (excl. GST)  51,400.00"""
+
+
+def test_quotation_not_routed_to_an_extractor():
+    r = gate_document(make_doc([QUOTE]))
+    assert not r.routing_target.startswith("extractor.")
 
 
 # ------------------------------------------------- end to end (real Layer 1)

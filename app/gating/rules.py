@@ -45,16 +45,20 @@ RULES: tuple[Rule, ...] = (
     # ------------------------------------------------------------- invoice
     # Title rules must match the WHOLE line, so a label such as
     # "Invoice Number: 123" at the start of a line is not mistaken for a title.
-    _r("invoice.title", "invoice", "Document title is an invoice",
-       rf"^{H}*(?:[\w&.,'-]+{H}+){{0,5}}?(?:(?:tax|proforma|pro{H}*-?{H}*forma|commercial|retail|gst|sales){H}*)?invoice{H}*(?:\([^\n]{{0,40}}\))?{H}*$", 5, scope="title"),
-    _r("invoice.number_label", "invoice", "Invoice number label",
-       r"\binv(?:oice)?\.?\s*(?:no\b\.?|number|num\b|#)", 3),
+    # "Bill" titles ("CASH / CREDIT BILL", "Bill of Supply") are invoices in
+    # Indian retail/GST usage. The line must END with invoice/bill, so
+    # "Bill To" and "Bill of Materials" don't match.
+    _r("invoice.title", "invoice", "Document title is an invoice / bill",
+       rf"^{H}*(?:[\w&.,'-]+{H}+){{0,5}}?(?:(?:tax|proforma|pro{H}*-?{H}*forma|commercial|retail|gst|sales|cash|credit){H}*/?{H}*)*"
+       rf"(?:invoice|bill(?:{H}+of{H}+supply)?){H}*(?:\([^\n]{{0,40}}\))?{H}*$", 5, scope="title"),
+    _r("invoice.number_label", "invoice", "Invoice / bill number label",
+       rf"\b(?:inv(?:oice)?\.?|bill){H}*(?:no\b\.?|number|num\b|#)", 3),
     _r("invoice.date_label", "invoice", "Invoice date label",
-       r"\b(?:invoice|inv\.?)\s*date\b", 2),
+       rf"\b(?:invoice|inv\.?){H}*date\b", 2),
     _r("invoice.bill_to", "invoice", "Bill-to / sold-to party label",
        r"\b(?:bill(?:ed)?\s*to|sold\s*to|invoice\s*to)\b", 2),
     _r("invoice.totals", "invoice", "Amount due / grand total wording",
-       r"\b(?:grand\s*total|amount\s*due|balance\s*due|total\s*due|invoice\s*total|amount\s*payable|total\s*payable)\b", 2, max_hits=2),
+       r"\b(?:grand\s*total|amount\s*due|balance\s*due|total\s*due|invoice\s*total|amount\s*payable|total\s*payable|net\s*amount)\b", 2, max_hits=2),
     _r("invoice.tax_terms", "invoice", "Tax registration or tax line terms",
        r"\b(?:gstin|cgst|sgst|igst|hsn|sac\s*code|vat\s*(?:no|number|reg\w*))\b", 1, max_hits=3),
     _r("invoice.payment_terms", "invoice", "Payment / bank wording",
@@ -64,9 +68,9 @@ RULES: tuple[Rule, ...] = (
     _r("po.title", "purchase_order", "Document title is a purchase order",
        rf"^{H}*(?:[\w&.,'-]+{H}+){{0,5}}?purchase{H}*order{H}*(?:\([^\n]{{0,40}}\))?{H}*$", 5, scope="title"),
     _r("po.number_label", "purchase_order", "PO number label",
-       r"\b(?:p\.?\s?o\.?|purchase\s*order)\s*(?:no\b\.?|number|num\b|#)", 3),
+       rf"\b(?:p\.?{H}?o\.?|purchase{H}*order){H}*(?:no\b\.?|number|num\b|#)", 3),
     _r("po.date_label", "purchase_order", "PO / order date label",
-       r"\b(?:po|order|purchase\s*order)\s*date\b", 2),
+       rf"\b(?:po|order|purchase{H}*order){H}*date\b", 2),
     _r("po.vendor_label", "purchase_order", "Vendor / supplier label",
        r"\b(?:vendor|supplier)\s*(?:name|details|address|code|id)?\s*:", 2),
     _r("po.delivery", "purchase_order", "Delivery / ship-to wording",
@@ -98,7 +102,7 @@ RULES: tuple[Rule, ...] = (
     _r("resume.title", "resume", "Document title is a resume / CV",
        rf"^{H}*(?:resume|résumé|curriculum{H}*vitae|c\.?v\.?|bio{H}*-?{H}*data){H}*$", 5, scope="title"),
     _r("resume.sections", "resume", "Resume section headings",
-       rf"^{H}*(?:(?:work|professional|employment){H}+(?:experience|history)|experience|education(?:al{H}+qualifications?)?|academic{H}+(?:background|qualifications?)|(?:technical{H}+|key{H}+)?skills|(?:career{H}+)?objective|(?:professional{H}+)?summary|certifications?|projects|achievements|hobbies|declaration){H}*:?{H}*$", 2, max_hits=4),
+       rf"^{H}*(?:(?:work|professional|employment){H}+(?:experience|history)|experience|employment|education(?:al{H}+qualifications?)?|academic{H}+(?:background|qualifications?)|(?:technical{H}+|key{H}+)?skills|(?:career{H}+)?objective|(?:professional{H}+)?(?:summary|profile)|certifications?|projects|achievements|hobbies|languages(?:{H}+known)?|personal{H}+details|declaration){H}*:?{H}*$", 2, max_hits=4),
     _r("resume.email", "resume", "E-mail address",
        r"\b[\w.+-]+@[\w-]+(?:\.[\w-]+)+\b", 1),
     _r("resume.linkedin", "resume", "LinkedIn profile",

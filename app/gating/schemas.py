@@ -105,6 +105,9 @@ class GatingResult(BaseModel):
     requires_manual_review: bool = False
     review_reasons: list[str] = Field(default_factory=list)
 
+    # Document titles found at the top of each page (multi-document check)
+    page_titles: list[Evidence] = Field(default_factory=list)
+
     # Where the evidence came from
     page_references: list[int] = Field(default_factory=list)
     pages_total: int = 0

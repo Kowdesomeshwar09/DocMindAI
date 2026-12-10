@@ -34,9 +34,16 @@ def assess_quality(doc: ParsedDocument, doc_type: str, fields: list[FieldCheck],
     all_text = "\n".join(p.text for p in doc.pages)
     total_visible = visible_chars(all_text)
     if total_visible < cfg.min_meaningful_chars:
-        add(Issue(code="empty_document", severity="critical",
-                  message=f"Document has only {total_visible} visible characters; nothing to process.",
-                  pages=[p.page_number for p in doc.pages]))
+        pages = [p.page_number for p in doc.pages]
+        if any(p.ocr_applied for p in doc.pages):
+            confs = [p.ocr_mean_confidence for p in doc.pages if p.ocr_mean_confidence is not None]
+            conf_txt = f" (mean confidence {sum(confs) / len(confs):.2f})" if confs else ""
+            add(Issue(code="unreadable_scan", severity="critical", pages=pages,
+                      message=f"The pages are images, but OCR read only {total_visible} characters{conf_txt}. "
+                              f"The scan is blank or too poor to read: rescan in focus at 300 DPI."))
+        else:
+            add(Issue(code="empty_document", severity="critical", pages=pages,
+                      message=f"Document has only {total_visible} visible characters; nothing to process."))
         return 0, issues
 
     alnum = sum(1 for c in all_text if c.isalnum())

@@ -71,50 +71,90 @@ def _check_distinct(name: str, required: bool, description: str, pages: list[Pag
                       evidence=list(seen.values())[:5], note=note)
 
 
-def _tables_or(name: str, required: bool, description: str, pages: list[PageResult],
-               attempts: list[Attempt]) -> FieldCheck:
-    """Found if Layer 1 extracted a table (evidence: its first cell text found on
-    the page) or any pattern matches."""
+_ITEM_HEADER = re.compile(r"\b(?:description|items?|particulars|products?|goods|materials?|services?)\b", re.I)
+_QTY_HEADER = re.compile(r"\b(?:qty|quantity|amount|rate|price|value|hours)\b", re.I)
+
+
+def _item_table_or(name: str, required: bool, description: str, pages: list[PageResult],
+                   attempts: list[Attempt]) -> FieldCheck:
+    """Found if Layer 1 extracted an ITEM table (a header row naming items and
+    quantities/amounts), or any pattern matches. Other grids, such as the
+    boxed header of a Tally invoice, don't count."""
+    for page in pages:
+        for table in page.tables:
+            for row in table.rows[:2]:
+                joined = " ".join(c for c in row if c)
+                if not (_ITEM_HEADER.search(joined) and _QTY_HEADER.search(joined)):
+                    continue
+                cell = next(c for c in row if c and _ITEM_HEADER.search(c))
+                m = re.search(re.escape(cell), page.text)
+                if m:
+                    return FieldCheck(
+                        name=name, required=required, found=True, description=description,
+                        evidence=[make_evidence(page, m, f"field.{name}", description)],
+                        note=f"item table with {table.n_rows} rows x {table.n_cols} columns on page {page.page_number}")
+    return _check(name, required, description, pages, attempts)
+
+
+_TOTAL_CELL = re.compile(r"^\s*(?:grand\s*total|total(?:\s*amount)?|net\s*(?:amount|total|payable)|amount\s*payable"
+                         r"|invoice\s*(?:total|amount)|balance\s*due)\b", re.I)
+_AMOUNT_CELL = re.compile(r"\d[\d,]*\.\d{2}\b")
+
+
+def _table_total(pages: list[PageResult], description: str) -> Optional[FieldCheck]:
+    """A table row whose label cell says 'Total' and which holds an amount,
+    e.g. ['', 'Total', '', '50 Nos', '', '', 'Rs. 60,652.00'] (Tally layout)."""
     for page in pages:
         for table in page.tables:
             for row in table.rows:
-                for cell in row:
-                    if cell and (m := re.search(re.escape(cell.split()[0]), page.text)):
-                        ev = make_evidence(page, m, f"field.{name}", description)
-                        ev.matched_text = cell if cell in page.text else ev.matched_text
-                        return FieldCheck(
-                            name=name, required=required, found=True, description=description,
-                            evidence=[ev],
-                            note=f"table with {table.n_rows} rows x {table.n_cols} columns on page {page.page_number}")
-    return _check(name, required, description, pages, attempts)
+                label = next((c for c in row if c and _TOTAL_CELL.match(c)), None)
+                if not label:
+                    continue
+                amounts = [c for c in row if c and c != label and _AMOUNT_CELL.search(c)]
+                if not amounts:
+                    continue
+                m = re.search(re.escape(amounts[-1]), page.text)  # amount column is usually last
+                if m:
+                    return FieldCheck(
+                        name="total_amount", required=True, found=True, description=description,
+                        evidence=[make_evidence(page, m, "field.total_amount", description)],
+                        note=f"from a table row labelled '{label}'")
+    return None
 
 
 # ----------------------------------------------------------------- patterns
 LABEL_VALUE_SEP = r"[^\S\n]*(?:[:\-#.][^\S\n]*|\n\s*)?"
 PARTY_LABELS = (r"bill(?:ed)?\s*to|sold\s*to|invoice\s*to|ship\s*to|customer(?:\s*name)?|client"
-                r"|buyer|supplier|vendor|seller|billed\s*by")
+                r"|buyer|supplier|vendor|seller|billed\s*by|consignee")
+# label, optional ')' (as in "Buyer (Bill to)"), then ':' / '-' / ',' or a line break
+LABEL_END = rf"\)?{H}*(?:[:\-,]\s*|\n\s*)"
 
 P = {
-    "invoice_number": _c(rf"\binv(?:oice)?\.?\s*(?:no\b\.?|number|num\b|#|id\b)\s*[:\-#.]?\s*{ID}"),
-    "invoice_date": _c(rf"\b(?:invoice|inv\.?|bill)\s*date\s*[:\-.]?\s*{DATE}"),
+    # Words INSIDE a label stay on one line ({H}*); the value may follow on the next line (\s*).
+    "invoice_number": _c(rf"\b(?:inv(?:oice)?\.?|bill){H}*(?:no\b\.?|number|num\b|#|id\b)\s*[:\-#.]?\s*{ID}"),
+    "invoice_date": _c(rf"\b(?:invoice|inv\.?|bill){H}*date\s*[:\-.]?\s*{DATE}"),
     "generic_date": _c(rf"\b(?:date|dated)\b\s*[:\-.]?\s*{DATE}"),
-    "party_label": _c(rf"\b(?:{PARTY_LABELS})\b{H}*(?:[:\-]{H}*|\n\s*)(?P<v>[^\n]{{3,80}})"),
+    "party_label": _c(rf"\b(?:{PARTY_LABELS})\b{LABEL_END}(?P<v>[^\n]{{3,80}})"),
+    "ms_party": _c(r"\bM/s\.?\s*(?P<v>[A-Z][^\n]{2,80})"),
     "company": _c(COMPANY),
     "total_strong": _c(rf"\b(?:grand\s*total|total\s*amount|amount\s*due|balance\s*due|total\s*due|net\s*(?:amount|payable)"
                        rf"|invoice\s*(?:total|amount)|amount\s*payable|total\s*payable)\b[^\n\d]{{0,25}}?{AMOUNT}"),
     "total_generic": _c(rf"\btotal\b[^\n\d]{{0,25}}?{AMOUNT}"),
-    "tax_id": _c(r"\b(?:gstin|gst\s*(?:no|number|in)|vat\s*(?:no|number|reg\w*)|tax\s*id|pan)\b\s*[:\-.]?\s*[A-Z0-9]{8,20}"),
-    "due_or_terms": _c(rf"\b(?:due\s*date|payment\s*due)\b\s*[:\-.]?\s*{DATE}|\bpayment\s*terms\b|\bnet\s*\d{{1,3}}\s*days\b|\bwithin\s+\d{{1,3}}\s+days\b"),
+    "tax_id": _c(r"\b(?:gstin(?:\s*/\s*uin)?|gst\s*(?:no|number|in)|vat\s*(?:no|number|reg\w*)|tax\s*id|pan)\b\s*[:\-.]?\s*[A-Z0-9]{8,20}"),
+    "due_or_terms": _c(rf"\b(?:due\s*date|payment\s*due)\b\s*[:\-.]?\s*{DATE}|\bpayment\s*terms\b|\bterms\s*of\s*payment\b"
+                       rf"|\bnet\s*\d{{1,3}}\s*days\b|\bwithin\s+\d{{1,3}}\s+days\b"),
     "item_header": _c(r"^[^\n]*\b(?:description|items?|particulars|products?|materials?)\b[^\n]*\b(?:qty|quantity|units?)\b[^\n]*$"),
     "item_row": _c(rf"^{H}*(?:\d+[.)]?{H}+)?[A-Za-z][^\n]{{2,60}}?{H}+\d+(?:\.\d+)?{H}+(?:[A-Za-z]{{2,4}}{H}+)?\d[\d,]*\.\d{{2}}\b"),
 
-    "po_number": _c(rf"\b(?:p\.?\s?o\.?|purchase\s*order)\s*(?:no\b\.?|number|num\b|#|id\b)\s*[:\-#.]?\s*{ID}"),
+    "po_number": _c(rf"\b(?:p\.?{H}?o\.?|purchase{H}*order){H}*(?:no\b\.?|number|num\b|#|id\b)\s*[:\-#.]?\s*{ID}"),
     "po_bare": _c(r"\bPO[-/]?\d{3,}\b"),
-    "po_date": _c(rf"\b(?:po|p\.o\.|order|purchase\s*order)\s*date\s*[:\-.]?\s*{DATE}"),
-    "supplier_label": _c(rf"\b(?:supplier|vendor|seller|(?<!ship )(?<!deliver )(?<!bill )(?<!sold )to)\b(?:\s*(?:name|details))?{H}*(?:[:\-]{H}*|\n\s*)(?P<v>[^\n]{{3,80}})"),
+    "po_date": _c(rf"\b(?:po|p\.o\.|order|purchase{H}*order){H}*date\s*[:\-.]?\s*{DATE}"),
+    # "To," + vendor on the next line is the usual Indian letter-style PO.
+    "supplier_label": _c(rf"\b(?:supplier|vendor|seller|(?<!ship )(?<!deliver )(?<!bill )(?<!sold )(?<!invoice )to)\b"
+                         rf"(?:\s*(?:name|details))?{LABEL_END}(?P<v>[^\n]{{3,80}})"),
     "amount_label": _c(rf"\b(?:total|amount|value|price|rate)\b[^\n\d]{{0,25}}?{AMOUNT}"),
     "delivery_date": _c(rf"\b(?:delivery\s*date|deliver(?:y)?\s*by|required\s*by|expected\s*delivery)\b\s*[:\-.]?\s*{DATE}"),
-    "ship_to": _c(r"\b(?:ship\s*to|deliver\s*to|delivery\s*address)\b"),
+    "ship_to": _c(r"\b(?:ship\s*to|deliver\s*to|delivery\s*address|delivery\s*at)\b"),
     "approval": _c(r"\b(?:buyer|approved\s*by|authori[sz]ed\s*(?:by|signatory)|purchase\s*manager)\b"),
 
     "between_and": _c(r"\bbetween\b[\s\S]{3,250}?\band\b[\s\S]{3,200}?(?=[(,;.]|\n\n|$)"),
@@ -133,7 +173,7 @@ P = {
     "phone": _c(r"(?<![\w+])(?P<v>\+?\d[\d\s\-()]{8,16}\d)(?![\d])"),
     "linkedin": _c(r"linkedin\.com/in/[\w\-]+|\blinkedin\b"),
     "edu_exp": _c(rf"^{H}*(?:education(?:al{H}+qualifications?)?|academic{H}+(?:background|qualifications?)|qualifications?"
-                  rf"|(?:work|professional|employment){H}+(?:experience|history)|experience|internships?){H}*:?{H}*$"),
+                  rf"|(?:work|professional|employment){H}+(?:experience|history)|experience|employment|internships?){H}*:?{H}*$"),
     "degree_or_exp": _c(r"\b(?:b\.?\s?tech|m\.?\s?tech|b\.?\s?sc|m\.?\s?sc|bca|mca|mba|ph\.?\s?d|bachelor(?:'s)?|master(?:'s)?"
                         r"|\d+\+?\s*years?\s+of\s+experience)\b"),
     "skills": _c(rf"^{H}*(?:technical{H}+|key{H}+)?skills{H}*:?"),
@@ -153,7 +193,9 @@ P = {
 _NOT_A_HEADING = re.compile(r"\d[\d,]*\.\d{2}\b|\S\s{2,}\d")
 
 GENERIC_DATE_NOTE = "matched a generic 'Date' label, not a document-specific one"
-COMPANY_NOTE = "matched a company name; no supplier/customer label was found"
+COMPANY_NOTE = ("matched a company name; no supplier/customer label was found, "
+                "so this may be either party (often the letterhead)")
+MS_NOTE = "matched an 'M/s' party name (no supplier/customer label)"
 
 
 def _phone_ok(m: re.Match) -> bool:
@@ -169,14 +211,22 @@ def validate_invoice(pages: list[PageResult]) -> list[FieldCheck]:
         _check("invoice_date", True, "Invoice date", pages,
                [(P["invoice_date"], None, None), (P["generic_date"], GENERIC_DATE_NOTE, None)]),
         _check("supplier_or_customer", True, "Supplier or customer (bill-to / vendor / company)", pages,
-               [(P["party_label"], None, None), (P["company"], COMPANY_NOTE, None)]),
-        _check("total_amount", True, "Total / amount due with a number", pages,
-               [(P["total_strong"], None, None), (P["total_generic"], "matched a generic 'Total' label", None)]),
+               [(P["party_label"], None, None), (P["ms_party"], MS_NOTE, None), (P["company"], COMPANY_NOTE, None)]),
+        _total_amount(pages),
         _check("tax_id", False, "Tax registration (GSTIN / VAT / PAN)", pages, [(P["tax_id"], None, None)]),
         _check("due_date_or_payment_terms", False, "Due date or payment terms", pages, [(P["due_or_terms"], None, None)]),
-        _tables_or("line_items", False, "Line items (table, item header or item rows)", pages,
-                   [(P["item_header"], None, None), (P["item_row"], None, None)]),
+        _item_table_or("line_items", False, "Line items (table, item header or item rows)", pages,
+                       [(P["item_header"], None, None), (P["item_row"], None, None)]),
     ]
+
+
+def _total_amount(pages: list[PageResult]) -> FieldCheck:
+    desc = "Total / amount due with a number"
+    check = _check("total_amount", True, desc, pages, [(P["total_strong"], None, None)])
+    if not check.found:
+        check = _table_total(pages, desc) or _check(
+            "total_amount", True, desc, pages, [(P["total_generic"], "matched a generic 'Total' label", None)])
+    return check
 
 
 def validate_purchase_order(pages: list[PageResult]) -> list[FieldCheck]:
@@ -185,11 +235,13 @@ def validate_purchase_order(pages: list[PageResult]) -> list[FieldCheck]:
                [(P["po_number"], None, _has_digit), (P["po_bare"], "PO-style identifier without a label", None)]),
         _check("po_date", True, "PO / order date", pages,
                [(P["po_date"], None, None), (P["generic_date"], GENERIC_DATE_NOTE, None)]),
+        # No bare company-name fallback here: a PO's letterhead is the BUYER,
+        # so the first company name on the page is usually the wrong party.
         _check("supplier", True, "Supplier / vendor", pages,
-               [(P["supplier_label"], None, None), (P["company"], COMPANY_NOTE, None)]),
-        _tables_or("items_or_amount", True, "Ordered items or an amount", pages,
-                   [(P["item_header"], None, None), (P["item_row"], None, None),
-                    (P["amount_label"], "only an amount was found, no item list", None)]),
+               [(P["supplier_label"], None, None), (P["ms_party"], MS_NOTE, None)]),
+        _item_table_or("items_or_amount", True, "Ordered items or an amount", pages,
+                       [(P["item_header"], None, None), (P["item_row"], None, None),
+                        (P["amount_label"], "only an amount was found, no item list", None)]),
         _check("delivery_date", False, "Delivery date", pages, [(P["delivery_date"], None, None)]),
         _check("ship_to", False, "Ship-to / delivery address", pages, [(P["ship_to"], None, None)]),
         _check("buyer_or_approval", False, "Buyer or approval / signatory", pages, [(P["approval"], None, None)]),

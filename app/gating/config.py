@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-RULES_VERSION = "2026.12.10-1"
+RULES_VERSION = "2026.12.10-2"  # -2: bill titles, label variants, table totals, multi-document check
 
 
 @dataclass(frozen=True)
