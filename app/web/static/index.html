@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>DocMind AI</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%232f5bd3'/%3E%3Cpath d='M10 8h8l5 5v11H10z' fill='white'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <span class="logo" aria-hidden="true"></span>
+    <span class="name">DocMind AI</span>
+    <span class="tagline">Parse · Classify · Validate</span>
+  </div>
+  <div class="local-note" title="The server listens on 127.0.0.1 only. Files are stored in output/web on this computer.">
+    <span class="lock" aria-hidden="true"></span>Runs locally. Documents never leave this computer.
+  </div>
+  <div id="engine" class="engine" role="status">Connecting…</div>
+</header>
+
+<div class="layout">
+  <aside class="sidebar">
+    <label id="drop" class="drop" tabindex="0">
+      <input type="file" id="file-input" multiple hidden
+             accept=".pdf,.png,.jpg,.jpeg,.tif,.tiff,.bmp,.webp">
+      <span class="drop-icon" aria-hidden="true"></span>
+      <strong>Drop documents here</strong>
+      <span class="muted">or click to choose<br>PDF, PNG, JPG, TIFF, BMP, WEBP</span>
+    </label>
+
+    <details class="options">
+      <summary>Processing options</summary>
+      <label class="check"><input type="checkbox" id="opt-ocr" checked> Use OCR for scans and photos</label>
+      <label class="field">Only the first
+        <input type="number" id="opt-max-pages" min="1" placeholder="all"> pages</label>
+      <p class="muted small">Files are processed one at a time to keep memory use low.
+        A scanned page takes about 3–5 s on this laptop.</p>
+    </details>
+
+    <div id="queue" class="queue"></div>
+
+    <div class="list-head">
+      <span>Documents</span><span id="doc-count" class="muted"></span>
+    </div>
+    <input id="filter" class="filter" type="search" placeholder="Filter by name, type or status">
+    <ul id="doc-list" class="doc-list"></ul>
+  </aside>
+
+  <main id="main">
+    <section id="empty" class="empty">
+      <h1>Check a document</h1>
+      <p class="muted">Drop a PDF or an image on the left. DocMind reads it, decides what kind of
+        document it is, checks that the expected content is there, and says where it should go next.</p>
+      <ol class="steps">
+        <li><b>Parse</b><span>Text from digital PDFs, or OCR for scans and photos, with the location of every line.</span></li>
+        <li><b>Classify</b><span>Invoice, purchase order, contract, resume or technical document, with the exact text that decided it.</span></li>
+        <li><b>Validate</b><span>Required content, readability and OCR quality, then a route: an extractor, manual review, or rejected.</span></li>
+      </ol>
+    </section>
+
+    <section id="detail" hidden>
+      <div class="doc-head">
+        <div class="doc-title">
+          <h1 id="d-name"></h1>
+          <div id="d-sub" class="muted"></div>
+        </div>
+        <div class="actions">
+          <button id="btn-regate" class="btn" title="Run Layer 2 again on the saved text (no OCR). Use after changing rules.">Re-run checks</button>
+          <a id="btn-file" class="btn" href="#" download>Original file</a>
+          <button id="btn-delete" class="btn danger">Delete</button>
+        </div>
+      </div>
+
+      <div id="cards" class="cards"></div>
+      <div id="banner"></div>
+
+      <nav class="tabs" role="tablist">
+        <button role="tab" data-tab="overview" class="active">Overview</button>
+        <button role="tab" data-tab="pages">Pages</button>
+        <button role="tab" data-tab="text">Text</button>
+        <button role="tab" data-tab="json">JSON</button>
+      </nav>
+      <div id="tab-overview" class="tab"></div>
+      <div id="tab-pages" class="tab" hidden></div>
+      <div id="tab-text" class="tab" hidden></div>
+      <div id="tab-json" class="tab" hidden></div>
+    </section>
+  </main>
+</div>
+
+<div id="toast" class="toast" hidden></div>
+<script src="app.js"></script>
+</body>
+</html>

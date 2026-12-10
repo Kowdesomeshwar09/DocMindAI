@@ -11,6 +11,7 @@ No paid APIs, no GPU, no documents leave this machine.
 | 1. Parsing | `app/parser` | Native PDF text (PyMuPDF) first, OCR (PaddleOCR) only for pages without a text layer; tables via pdfplumber; page numbers preserved |
 | 2. Gating & validation | `app/gating` | Document type, readability, empty/corrupt detection, routing (plain Python) |
 | 3. Extraction | `app/extractor` | Structured JSON fields with page + text evidence; no invented values (to be implemented) |
+| Web UI | `app/web` | Local browser UI for Layers 1 + 2 (FastAPI on 127.0.0.1, plain HTML/JS) |
 | Shared | `app/utils` | OCR config, model download, environment check |
 
 ## Environment (verified 2026-12-09)
@@ -140,11 +141,24 @@ r = gate_document(parse_document("sample_documents/sample.pdf"))
 Rules: `app/gating/rules.py`. Thresholds: `app/gating/config.py`.
 Full explanation: `WALKTHROUGH.md` section 6.
 
+## Web UI (`app/web`)
+
+```powershell
+python -m app.web --open        # http://127.0.0.1:8000, Ctrl+C to stop
+```
+
+Drop PDFs or images in. For each document you see its type with the
+evidence, content checks, issues, quality, route, and the page image with
+text boxes and evidence highlighted. Listens on 127.0.0.1 only. Uploads
+are stored in `output/web/` (git-ignored) until deleted in the UI. One
+document is processed at a time to keep RAM low. No CDN or external
+requests. Details: `WALKTHROUGH.md` section 7.
+
 ## Tests
 
 ```powershell
 python -m pip install -r requirements-dev.txt   # once (adds pytest)
-python -m pytest                                 # 62 tests, ~30 s, generated fixtures only
+python -m pytest                                 # 92 tests, ~45 s, generated fixtures only
 python tests/make_sample_scan.py                 # regenerate the synthetic scanned invoice
 ```
 
@@ -164,6 +178,7 @@ DocMindAI/
 ├── app/
 │   ├── parser/       pdf_smoke_test.py, ocr_smoke_test.py
 │   ├── gating/
+│   ├── web/          server.py, static/ (UI)
 │   ├── extractor/
 │   └── utils/        ocr_config.py, download_models.py, check_environment.py
 ├── tests/

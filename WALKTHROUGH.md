@@ -6,6 +6,7 @@ what each piece does, how it works, and why each decision was made.
 - **Day 1 (09-12-2026):** environment setup (Python, PaddleOCR, models, smoke tests)
 - **Day 2 (10-12-2026):** Layer 1, the document parser, plus tests and one bug fix
 - **Day 2, later (10-12-2026):** Layer 2, gating and validation (section 6)
+- **Day 2, evening (10-12-2026):** a local web UI for Layers 1 + 2 (section 7)
 
 ---
 
@@ -358,7 +359,7 @@ built only from the document's own pages. A test now checks this.
   decimals. None was seen on this machine.
 
 **Deterministic does not mean always correct.** When it is wrong, it is
-wrong the same way every time. See section 9.
+wrong the same way every time. See section 10.
 
 ---
 
@@ -416,8 +417,8 @@ Each rule has a **document type**, a **pattern**, and
 
 | Rule | Looks for | Points |
 |---|---|---|
-| `invoice.title` | A title line like `TAX INVOICE`, `Sample Invoice` (first 8 lines only) | 5 |
-| `invoice.number_label` | `Invoice No`, `Invoice Number`, `Inv #` | 3 |
+| `invoice.title` | A title line like `TAX INVOICE`, `Sample Invoice`, `CASH / CREDIT BILL`, `Bill of Supply` (first 8 lines only) | 5 |
+| `invoice.number_label` | `Invoice No`, `Invoice Number`, `Inv #`, `Bill No.` | 3 |
 | `po.title` | A title line `PURCHASE ORDER` | 5 |
 | `contract.entered_into` | `by and between`, `entered into` | 3 |
 | `resume.sections` | Headings like `Education`, `Work Experience`, `Skills` (up to 4) | 2 each |
@@ -460,6 +461,13 @@ sentence explaining the decision, for example:
 An invoice that mentions a PO number is still an invoice: it gets a few
 PO points but the invoice score is far higher. A test checks this.
 
+**More than one document in one file.** Separately from scoring, the
+title rules are run on the top of **every page** (`page_titles` in the
+result). If different pages carry titles of different types (for example
+`PURCHASE ORDER` on page 1 and `Tax Invoice` on page 2), an error
+`multiple_documents_suspected` is raised and the file goes to manual
+review. The same title repeated on every page is fine (one long invoice).
+
 ### 6.4 Step 2: content checks (`validators.py`)
 
 For each type, required (R) and optional (O) content:
@@ -479,6 +487,20 @@ looser one is used, a **note** says so, for example:
 - contract effective date from `entered into on 1st day of January, 2027`:
   "execution date; no explicit effective date found"
 - resume candidate name: "heuristic: a line near the top that looks like a person's name"
+- invoice total from a table row labelled `Total` (Tally-style invoices,
+  where the amount sits in the table, not next to a text label)
+- party from `M/s <name>` with no label
+
+Some details that came from the realistic-document test (section 6.9):
+- Labels may end with `)`, `:`, `-`, `,` or a line break, so
+  `Buyer (Bill to)` and the letter-style PO `To,` + `M/s Vendor` both work.
+- Words inside a label must be on one line: a title ending in `BILL`
+  followed by `Date :` on the next line is **not** a "Bill Date" label.
+- A PO's supplier is **never** taken from a bare company name, because the
+  company at the top of a PO is the buyer's letterhead. No `To,` /
+  `Supplier` / `Vendor` / `M/s` means "supplier missing".
+- Line items only count a table whose header names items and
+  quantities/amounts (`Description ... Amount`), not any grid on the page.
 
 **Missing optional content never changes the status.** It is listed in
 `missing_optional_fields` as information only.
@@ -490,7 +512,7 @@ The quality score starts at **100**, and each problem removes fixed points:
 | Check | Severity | Points |
 |---|---|---|
 | Layer 1 failed (corrupt, password, unsupported...) | critical | score = 0 |
-| Fewer than 20 visible characters (empty) | critical | score = 0 |
+| Fewer than 20 visible characters (empty). If the pages were OCR'd, the code is `unreadable_scan` and the message says to rescan | critical | score = 0 |
 | Under 50% letters/digits (garbage text) | error | -30 |
 | Failed or skipped pages | error | -15 per page (max -45) |
 | Blank pages | warning | -5 per page (max -15) |
@@ -513,7 +535,7 @@ The most severe issue decides:
 | Status | When | `routing_target` |
 |---|---|---|
 | `rejected` | Any critical issue (nothing usable) | `rejected` |
-| `needs_review` | Any error (unknown/ambiguous/low-confidence type, failed pages, very low OCR confidence, 2+ required missing, garbage text) or quality below 50 | `manual_review` |
+| `needs_review` | Any error (unknown/ambiguous/low-confidence type, more than one document in the file, failed pages, very low OCR confidence, 2+ required missing, garbage text) or quality below 50 | `manual_review` |
 | `valid_with_warnings` | Only warnings (e.g. 1 required field missing, moderate OCR confidence) | `extractor.<type>` |
 | `valid` | Nothing above | `extractor.<type>` |
 
@@ -527,7 +549,7 @@ Real result for the scanned invoice (shortened):
 
 ```json
 {
-  "rules_version": "2026.12.10-1",
+  "rules_version": "2026.12.10-2",
   "document_id": "45d2f9f7...ce102c9",
   "file_name": "sample_scanned_invoice.pdf",
   "parse_status": "ok",
@@ -569,6 +591,7 @@ Real result for the scanned invoice (shortened):
 | `field_checks` | Each required/optional check: found or not, evidence, notes |
 | `missing_fields` | Required content not found |
 | `warnings` | Every issue, most severe first, with code, severity, message, pages and points deducted |
+| `page_titles` | The document title found at the top of each page (used for the multi-document check) |
 | `page_references` | Pages where the evidence was found |
 
 ### 6.8 Results on the sample files
@@ -582,12 +605,141 @@ Real result for the scanned invoice (shortened):
 `python -m app.gating sample_documents` therefore exits with code 1. That
 is by design: the exit code is 1 whenever any document is rejected.
 
+### 6.9 Realistic-document test (fictional documents)
+
+There were no real documents yet, so `tests/make_realistic_samples.py`
+creates **17 realistic but fictional** documents in
+`sample_documents/generated/` (git-ignored), with an answer key
+`expected.json`. They use layouts and wording the rules were **not**
+written for: a Tally-style GST invoice, a US invoice, a skewed scan of a
+pharmacy bill, a phone photo of an invoice on a desk, a letter-style PO
+(digital and scanned), a 3-page NDA (digital and scanned), a two-column
+resume, a scanned resume, a datasheet, and traps: a quotation, a delivery
+challan, a PO + invoice in one PDF, a blurry scan, a sideways scan, a
+blank scan.
+
+`tests/evaluate_samples.py` runs Layer 1 + 2 on every file and compares
+with the answer key (`unknown` = must not go to an extractor; `ambiguous`
+= must go to review; `rejected` = must be rejected):
+
+| Run | Result | Main problems |
+|---|---|---|
+| First (rules `-1`) | 13/17 | Pharmacy bill `unknown`; PO + invoice PDF silently routed as a **valid PO**; PO supplier taken from the buyer's letterhead; Tally total and labels missed; Tally header grid taken as the item table; blurry scan rejected with "nothing to process" |
+| After fixes (rules `-2`) | **15/17** | Blurry and sideways scans (below) |
+
+The answer key was **not** changed between runs. Every fix got a test
+built from synthetic text in `tests/test_gating.py`, not from these files.
+
+The 2 remaining "failures" are handled safely but not read:
+- **Blurry scan:** OCR read 2 characters, so it's rejected with "rescan
+  in focus at 300 DPI". Correct behaviour; nothing more can be done
+  without a better scan.
+- **Sideways scan (rotated 90°):** OCR gives garbage (confidence 0.42),
+  so it goes to manual review. Fixing this needs a Layer 1 change
+  (retry poor pages at 90/180/270°), not done yet.
+
+Honest caveat: the same author wrote these documents and the rules. A
+good score here is necessary, not sufficient. Real documents are the
+real test: put them in `sample_documents/real/` with an `expected.json`
+and run `python tests/evaluate_samples.py sample_documents\real`.
+
 ---
 
-## 7. Testing
+## 7. The web UI
 
-**62 automated tests**, all passing. That's 27 for Layer 1 in
-`tests/test_parser.py` and 35 for Layer 2 in `tests/test_gating.py`.
+A browser page for Layers 1 + 2: drop a document in, see what was read,
+what type it is and why, what's missing, and where it goes next.
+
+### 7.1 Start it
+
+```powershell
+cd D:\DocMindAI
+.\.venv\Scripts\python.exe -m app.web --open      # opens http://127.0.0.1:8000
+```
+
+Stop it with **Ctrl+C**. Options: `--port 8080`, `--max-upload-mb 100`.
+
+### 7.2 Privacy and memory
+
+- The server listens on **127.0.0.1 only**, so other computers on your
+  network can't open it. (`--host 0.0.0.0` would allow that; it prints a
+  warning.)
+- Uploaded files and their results are stored in `output\web\<id>\`,
+  which git ignores. **Delete** in the UI removes the file and all its
+  results. Nothing is sent anywhere: the page loads no internet fonts,
+  scripts or analytics (a test checks this).
+- **One document is processed at a time.** Several uploads wait in a
+  queue, so at most one OCR model is in memory (about 1 GB once OCR has
+  loaded, as before).
+- Uploads over 50 MB are refused. File names are cleaned, so a name like
+  `..\..\x.pdf` cannot write outside the store.
+- The `<id>` is the first 16 characters of the file's SHA-256, so uploading
+  the same file again replaces its old results instead of making a copy.
+
+### 7.3 What you see
+
+| Part | Shows |
+|---|---|
+| Left side | Drop zone (or click to choose files), options (OCR on/off, first N pages), upload queue with progress, the list of documents with their status, and a filter box |
+| Top cards | Document type and confidence, status, next step (route, plus the best-guess extractor when sent to review), quality score |
+| Red/orange banner | Why it was rejected or why it needs review |
+| **Overview** tab | *Why this type*: the explanation, a score bar per type, and every piece of evidence with its points. *Content checks*: found ✓, required missing ✕, optional missing –, with the text found and any note. *Issues*: severity, message, pages and points deducted |
+| **Pages** tab | The page image with every text box drawn on it, and evidence highlighted (blue: type, green: content, purple: page title). Clicking `p1` next to any evidence in the overview jumps here and flashes that box. Click a box to see the text read there. *Colour OCR lines by confidence* marks lines read with low (red) or medium (orange) confidence |
+| **Text** tab | The text of each page and any tables found |
+| **JSON** tab | The full Layer 2 and Layer 1 results, with download links |
+| Buttons | **Re-run checks** runs Layer 2 again on the saved text (no OCR, under a second): use it after editing `rules.py` or `config.py`. **Original file** downloads the upload. **Delete** removes it |
+
+Light or dark colours follow your Windows setting.
+
+### 7.4 The files
+
+```
+app\web\
+├── __main__.py      python -m app.web (starts uvicorn on 127.0.0.1)
+├── server.py        FastAPI: upload, list, details, page images, re-run, delete
+└── static\          index.html, styles.css, app.js (plain HTML/CSS/JS, no build step)
+```
+
+API, for scripts (all JSON):
+
+| Request | Does |
+|---|---|
+| `POST /api/documents` (form: `file`, `ocr`, `max_pages`) | Parse + gate one file, return its summary |
+| `GET /api/documents` | All documents, newest first |
+| `GET /api/documents/<id>` | `meta`, `parsed` (Layer 1) and `gating` (Layer 2) |
+| `POST /api/documents/<id>/regate` | Re-run Layer 2 only |
+| `GET /api/documents/<id>/pages/<n>.png` | Page image (rendered locally, cached) |
+| `GET /api/documents/<id>/file`, `.../gating.json`, `.../parsed.json` | Downloads |
+| `DELETE /api/documents/<id>` | Delete everything for that document |
+| `GET /api/status` | Models present, OCR loaded, busy, rules version |
+
+The page images are drawn the same way Layer 1 saw the page (photo
+rotation applied), and boxes are placed in **percent of the page size**,
+so they line up whether the coordinates were PDF points or image pixels.
+
+### 7.5 Checked
+
+- 18 automated tests (`tests/test_web.py`): the full upload → view →
+  re-run → delete flow; OCR image; same file twice; broken PDF and `.txt`
+  (rejected, not crashed); size limit (partial upload removed);
+  `max_pages=0` refused; bad and path-traversal IDs; file-name cleaning;
+  no external URLs in the page; page image has the same shape as the page.
+- In the browser: the GST invoice, the PO + invoice PDF (review banner),
+  the two-column resume, the phone photo (OCR boxes line up on the tilted
+  page), and the blurry scan (rejection reason). A browser upload went
+  through the queue and opened automatically. No console errors, in
+  light and dark mode.
+
+Not covered by tests: drag-and-drop itself and the Delete confirmation
+dialog (both use the same API calls that are tested).
+
+---
+
+## 8. Testing
+
+**92 automated tests**, all passing: 27 for Layer 1 in
+`tests/test_parser.py`, 47 for Layer 2 in `tests/test_gating.py` and 18
+for the web UI in `tests/test_web.py` (section 7.5).
 
 Layer 2 tests mostly build `ParsedDocument` objects straight from text,
 so they're fast and need no OCR:
@@ -606,6 +758,7 @@ so they're fast and need no OCR:
 | Pages and evidence | Failed page 2 reported; total on page 2 gives page refs [1, 2]; OCR text without spaces; evidence box location; **every evidence string really exists on its page** |
 | Other | Same input gives same output; config thresholds work; JSON round-trip |
 | End to end | Real Layer 1 on a digital invoice PDF and on an OCR'd invoice image; the CLI |
+| Realistic-test regressions | PO + invoice in one file flagged; same title on every page is fine; `CASH / CREDIT BILL` is an invoice; `Bill To` / `Bill of Materials` are not titles; PO supplier under `To,` / `M/s`, never the letterhead; Tally invoice (table total, `Buyer (Bill to)`, `GSTIN/UIN`, item table vs header grid); `PROFILE` / `EMPLOYMENT` headings; unreadable-scan message; quotation not routed |
 
 Layer 1 tests (`tests/test_parser.py`) create
 their own small fake documents each time (`tests/conftest.py`), so **no
@@ -639,7 +792,7 @@ with average confidence 0.97. The only mistake: `TAX INVOICE` became
 
 ---
 
-## 8. Commands you will use
+## 9. Commands you will use
 
 Open PowerShell, then:
 
@@ -651,6 +804,7 @@ Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass   # only this window
 
 | Goal | Command |
 |---|---|
+| **Open the web UI** | `python -m app.web --open` |
 | Check the environment | `python app/utils/check_environment.py` |
 | Parse every file in a folder | `python -m app.parser sample_documents` |
 | Parse one file and show the text | `python -m app.parser path\to\file.pdf --print-text` |
@@ -659,7 +813,9 @@ Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass   # only this window
 | **Parse + gate** every file in a folder | `python -m app.gating sample_documents` |
 | Parse + gate one file, show the evidence | `python -m app.gating path\to\file.pdf --evidence` |
 | Gate an existing Layer 1 result (no re-parsing) | `python -m app.gating output\sample.parsed.json` |
-| Run all tests (62) | `python -m pytest` |
+| Run all tests (92) | `python -m pytest` |
+| Make the 17 fictional test documents | `python tests/make_realistic_samples.py` |
+| Score Layer 1 + 2 against an answer key | `python tests/evaluate_samples.py [folder]` |
 | Run only Layer 2 tests | `python -m pytest tests/test_gating.py` |
 | Make the fake scanned invoice again | `python tests/make_sample_scan.py` |
 | Re-download models (if `models/` is deleted) | `python app/utils/download_models.py` |
@@ -675,7 +831,7 @@ rules produced them.
 
 ---
 
-## 9. Known limitations (to improve later)
+## 10. Known limitations (to improve later)
 
 ### Layer 1 (parsing)
 
@@ -685,7 +841,8 @@ rules produced them.
 | Tables without drawn lines are not detected | Columns aligned with spaces only |
 | Tables on scanned pages are not detected | Text is read in rows, but not as a table structure |
 | Multi-column layouts | Read top-to-bottom, which may mix columns |
-| Strongly rotated scans are not straightened | The rotation-fix model is off to save RAM |
+| Strongly rotated scans are not straightened | The rotation-fix model is off to save RAM. A page scanned sideways (90°) gives garbage text (seen in the realistic test) |
+| Tilted scans can mix table rows | On a skewed bill, an amount was read on the line before its item |
 | Threshold edge cases | A page with 19 characters goes to OCR, 21 does not |
 | Scanner-made text layers are trusted | Some scanners add their own (often poor) hidden OCR text; we use it as native and don't re-OCR |
 | Mixed pages use one source | A page with typed text AND a scanned image uses one or the other, not both merged |
@@ -694,7 +851,7 @@ rules produced them.
 
 | Limitation | Example / effect |
 |---|---|
-| Rules were written against synthetic documents only | Real invoices, POs and contracts will use wording the rules haven't seen. Expect to tune `rules.py` after testing real files |
+| Rules were tested on self-made documents only | 15/17 on realistic fictional documents (section 6.9), but those were written by the same author as the rules. Real files will use wording not seen yet. Expect to tune `rules.py` after testing them |
 | English only | Hindi or other-language documents will come out `unknown` |
 | Only 5 types | A quotation, delivery challan, receipt or bank statement will be `unknown` or, if it shares wording, mis-scored (a quotation looks like an invoice). Unknown goes to manual review, never to an extractor |
 | Fixed points, not learned | Weights were set by judgement, not measured. Real documents are needed to check them |
@@ -702,16 +859,27 @@ rules produced them.
 | Candidate name is a guess | The first top line that looks like a name. A resume starting with a company letterhead may pick the wrong line (the result says "heuristic") |
 | Phone pattern is loose | Any 10 to 13 digit number counts as contact info in a resume |
 | Only first 5 pages classified | A document whose type only shows up after page 5 may be `unknown` (validation still reads all pages) |
-| Multi-document PDFs | One PDF holding an invoice and a PO is reported as one document (usually ambiguous); it's not split |
+| Multi-document PDFs | Detected only when pages carry **different titles**; then sent to review, not split. Two invoices in one PDF, or a second document with no title, are not detected |
+| A party found without a label may be either party | An invoice with no `Bill To` / `Supplier` label falls back to the first company name, which may be the seller's letterhead (the note says so) |
 | `between ... and ...` evidence is cut at 160 characters | Long party definitions are shortened in the evidence text |
 
 These limits are why anything uncertain goes to **manual review**, not to
 an extractor: unknown or ambiguous type, low classification confidence,
 very low OCR confidence, and several missing required fields.
 
+### Web UI
+
+| Limitation | Effect |
+|---|---|
+| No login | Anyone using this Windows account can open it. Fine on a personal laptop; don't run it with `--host 0.0.0.0` on a shared network |
+| One document at a time | A 20-page scan blocks the queue for about a minute; the status bar shows what is running |
+| No manual-review actions yet | You can see why a document needs review, but can't yet correct the type or mark it approved |
+| Evidence spanning several text boxes isn't highlighted | The page opens, and a note says the location covers several boxes |
+| Stored files stay until deleted | `output\web` keeps every upload; delete in the UI, or remove the folder |
+
 ---
 
-## 10. Full project layout now
+## 11. Full project layout now
 
 ```
 D:\DocMindAI\
@@ -727,16 +895,22 @@ D:\DocMindAI\
 │   │   ├── __init__.py, __main__.py, gate.py
 │   │   ├── rules.py, classifier.py, validators.py, quality.py
 │   │   └── text_utils.py, schemas.py, config.py
+│   ├── web\                   WEB UI (python -m app.web)
+│   │   ├── __main__.py, server.py
+│   │   └── static\            index.html, styles.css, app.js
 │   ├── extractor\             LAYER 3 (empty, next)
 │   └── utils\
 │       ├── ocr_config.py, download_models.py, check_environment.py
 ├── tests\
 │   ├── conftest.py            Generates fake test documents
 │   ├── test_parser.py         27 Layer 1 tests
-│   ├── test_gating.py         35 Layer 2 tests
-│   └── make_sample_scan.py    Makes the fake scanned invoice
+│   ├── test_gating.py         47 Layer 2 tests
+│   ├── test_web.py            18 web UI tests
+│   ├── make_sample_scan.py    Makes the fake scanned invoice
+│   ├── make_realistic_samples.py  Makes the 17 fictional test documents
+│   └── evaluate_samples.py    Scores Layer 1 + 2 against an answer key
 ├── sample_documents\          sample.pdf, ocr_test.png, sample_scanned_invoice.pdf
-├── output\                    *.parsed.json and *.gating.json results
+├── output\                    *.parsed.json and *.gating.json results; web\ = UI uploads
 ├── models\paddlex\            OCR models (~31 MB incl. font)
 ├── requirements.txt           Exact versions (runtime)
 ├── requirements-dev.txt       + pytest
@@ -748,12 +922,12 @@ D:\DocMindAI\
 
 ---
 
-## 11. What's next
+## 12. What's next
 
-1. **Try your real documents.** Put a few non-confidential invoices, POs,
-   contracts, resumes or scans in `sample_documents\` and run
-   `python -m app.gating sample_documents --evidence`. This is the most
-   valuable next step: it shows which rules and limits in section 9
+1. **Try your real documents.** Drop a few non-confidential invoices, POs,
+   contracts, resumes or scans into the web UI (`python -m app.web --open`),
+   or run `python -m app.gating sample_documents --evidence`. This is the most
+   valuable next step: it shows which rules and limits in section 10
    actually matter for you, and gives real examples to tune against.
 2. **Layer 3, extraction:** for documents routed to `extractor.<type>`,
    read the actual field values (invoice number, dates, amounts...) into
