@@ -1,0 +1,39 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Virtual environment
+.venv/
+venv/
+
+# Model weights (re-download with: python app/utils/download_models.py)
+models/*
+!models/.gitkeep
+
+# Generated output
+output/*
+!output/.gitkeep
+
+# Documents may be confidential - never commit them.
+# The generated smoke-test files are the only exceptions.
+sample_documents/*
+!sample_documents/.gitkeep
+!sample_documents/sample.pdf
+!sample_documents/ocr_test.png
+!sample_documents/sample_scanned_invoice.pdf
+
+# Secrets / local config
+.env
+.env.*
+*.local.json
+
+# Editors / OS
+.vscode/
+.idea/
+Thumbs.db
+Desktop.ini
+.DS_Store
