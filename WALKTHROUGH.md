@@ -8,6 +8,8 @@ what each piece does, how it works, and why each decision was made.
 - **Day 2, later (10-12-2026):** Layer 2, gating and validation (section 6)
 - **Day 2, evening (10-12-2026):** a test on 17 realistic documents, Layer 2
   fixes from it (section 6.9), and a local web UI for Layers 1 + 2 (section 7)
+- **Day 2, night (10-12-2026):** Layer 3 started: shared extraction core and
+  the invoice extractor, with arithmetic checks (section 8)
 
 ### Where things stand now
 
@@ -17,9 +19,9 @@ what each piece does, how it works, and why each decision was made.
 | Layer 1: parsing | Done | 27 |
 | Layer 2: gating and validation (rules `2026.12.10-2`) | Done, tuned once on realistic documents | 47 |
 | Web UI (`python -m app.web --open`) | Done | 18 |
-| Layer 3: extraction | Not started | - |
+| Layer 3: extraction, invoices (extractor `2026.12.10-1`) | Invoices done (digital line items; scans: header + totals only). Other types not started | 46 |
 
-**92 tests, all passing.** Everything is committed on `main`
+**138 tests, all passing.** Everything is committed on `main`
 (single branch).
 
 ### Change log
@@ -34,6 +36,7 @@ what each piece does, how it works, and why each decision was made.
 | 6 | 17 realistic fictional test documents + answer key + scoring script (`tests/make_realistic_samples.py`, `tests/evaluate_samples.py`) | Section 6.9 |
 | 7 | Layer 2 fixes from that test: two documents in one PDF flagged; `CASH / CREDIT BILL` = invoice; PO supplier never taken from the letterhead; totals from table rows; item table vs header grid; label variants; clearer message for unreadable scans. Score 13/17 -> 15/17 | Section 6.9 |
 | 8 | Local web UI: upload, type + evidence, checks, issues, page viewer with highlighted boxes, re-run, delete | Section 7 |
+| 9 | Layer 3 (M0 + M1): shared core (normalising amounts / dates / words, evidence boxes, candidate choice) and the invoice extractor: 30 fields, line items from ruled tables, 10 arithmetic / cross-field checks, explainable confidence, command line | Section 8 |
 
 Git history: `5ad39b8` Layer 2, `22a4387` test-document scripts,
 `33d7989` Layer 2 fixes, `033f4a3` web UI.
@@ -67,7 +70,7 @@ It has three layers, and a web UI in front of the first two:
         |  GatingResult (JSON): type, evidence, quality, route
         v
 +-----------------------+
-| Layer 3: EXTRACTION   |   <-- not built yet
+| Layer 3: EXTRACTION   |   <-- invoices BUILT (section 8)
 | "Invoice No = ...,    |
 |  Total = ..."         |
 +-----------------------+
@@ -391,7 +394,7 @@ built only from the document's own pages. A test now checks this.
   decimals. None was seen on this machine.
 
 **Deterministic does not mean always correct.** When it is wrong, it is
-wrong the same way every time. See section 10.
+wrong the same way every time. See section 11.
 
 ---
 
@@ -772,11 +775,213 @@ dialog (both use the same API calls that are tested).
 
 ---
 
-## 8. Testing
+## 8. Layer 3: extraction (invoices)
 
-**92 automated tests**, all passing: 27 for Layer 1 in
-`tests/test_parser.py`, 47 for Layer 2 in `tests/test_gating.py` and 18
-for the web UI in `tests/test_web.py` (section 7.5).
+### 8.1 What it does in one sentence
+
+For a document that Layer 2 sent to `extractor.invoice`, Layer 3 reads the
+actual values into JSON: invoice number, dates, parties, GSTINs, taxes,
+totals and line items. Each value comes with:
+
+- its page and the exact text it came from
+- its box on the page
+- how it was found
+- how far to trust it, and why
+
+It does not guess. A value that isn't printed stays empty and is marked
+`missing`. When two different values compete, the field is marked
+`conflict` and left for a person to choose.
+
+Like Layer 2, it is plain Python rules: no AI model, no internet, no new
+packages. Layers 1 and 2 were not changed. Model inference was not
+needed: every test case could be explained by labels, positions and
+arithmetic.
+
+### 8.2 Run it
+
+```powershell
+python -m app.extractor sample_documents --fields
+```
+
+This parses, gates and extracts each file. It writes
+`output\<name>.extraction.json` and prints a summary, for example:
+
+```
+[COMPLETE_WITH_WARNINGS] 01_gst_tax_invoice.pdf  (invoice, 121 ms)
+    all required fields found; review: supplier_address, supplier_gstin, shipping_gstin
+    invoice_number  found     0.90  SGE/2026-27/0412
+    invoice_date    found     0.95  2026-11-27
+    supplier_name   found     0.92  Shree Ganesh Electricals
+    customer_name   found     0.90  Orchid Valley Hospital Pvt Ltd
+    grand_total     found     0.99  60,652.00
+    line items: 2 (extracted)
+    checks: 7 passed, 0 failed
+```
+
+Documents that Layer 2 sent to manual review are **skipped**, with Layer
+2's reason. `--force` extracts them anyway. The result is then marked
+`forced`, always needs review, and carries a warning.
+
+### 8.3 The files
+
+| File | Role |
+|---|---|
+| `extract.py` | Entry point `extract_document(parsed, gating)`. Follows Layer 2's route, picks the extractor, works out the final status, never raises |
+| `schemas.py` | The output: `ExtractionResult`, `ExtractedField`, `LineItem`, `Check`. Evidence reuses Layer 2's `Evidence` unchanged |
+| `config.py` | Every number: base confidence per method, thresholds, tolerances, date order |
+| `core/normalize.py` | Text to values: amounts (`Rs. 1,23,456.50`, `$1,284.50`, `(500.00)`), dates, amounts in words, quantities, GSTIN check digit |
+| `core/page_index.py` | Maps a position in the page text to Layer 1's boxes. On digital PDFs it reopens the file (read-only) to get the **exact** box of the value |
+| `core/layout.py` | Label-to-value: same line (`Invoice No: X`), next line (`Invoice No.` above `X`, checked with boxes), and party sections (`Bill To` + name + address) |
+| `core/candidates.py` | Collects every reading of a field and chooses one, or reports a conflict. Builds the confidence explanation |
+| `core/tables.py` | Item tables: maps headers to columns (description, HSN, qty, rate, amount ...), separates item rows from tax / total rows |
+| `invoice/fields.py` | The 30 fields and all label wordings (data, not logic: add new wordings here) |
+| `invoice/extractor.py` | The invoice strategies |
+| `invoice/checks.py` | Arithmetic and cross-field checks |
+
+### 8.4 How a value is found
+
+Several methods look for each field, and each reading is a **candidate**.
+Every method has a base confidence:
+
+| Method | Example | Base |
+|---|---|---|
+| Table cell | `Output CGST @ 9%` row, amount column | 0.95 |
+| Label, value on the same line | `Invoice #: 2026-0412` | 0.95 |
+| Label, value on the next line | `Invoice No.` with `SGE/2026-27/0412` below it (same box, or directly below) | 0.90 |
+| Generic label chosen by position | a plain `Dated`: the one **nearest the invoice number** wins, others get -0.25 | 0.85 |
+| Signature line | `for Shree Ganesh Electricals` | 0.80 |
+| "payable to" | `make checks payable to Bluefin Creative Studio LLC` | 0.75 |
+| Pattern, no label | `Net 30`, a GSTIN outside any customer section | 0.60 |
+| Top of page 1 (letterhead) | first name-like line before any party label (+0.10 with `Ltd`, `LLC` ...) | 0.60 |
+| Computed | due date = invoice date + `30 Days` | 0.70 |
+
+The Tally invoice shows why position matters. It has two `Dated` labels:
+one next to the invoice number, one next to the buyer's order number.
+Layer 3 takes the first for the invoice date because it is nearest the
+invoice number, and the second is kept as a lower-ranked alternative.
+(Layer 2 points both `Dated` evidences at the first box. That Layer 2
+issue was not changed, because Layer 3 finds boxes by position itself.)
+
+### 8.5 How confidence works
+
+1. Start from the method's base confidence.
+2. On scans and photos, multiply by the OCR confidence of that line.
+3. If another method reads the **same** value, combine them:
+   `1 - (1 - a) x (1 - b)`, at most 0.99.
+4. If a format check fails (for example the GSTIN check digit), subtract 0.20.
+   If a cross-field check fails, also subtract 0.20.
+5. If a check that uses the value passes, add 0.10.
+
+Every step is written into `confidence_factors`, so the number can be
+explained:
+
+```json
+"value": "Shree Ganesh Electricals",
+"method": "signature",
+"confidence": 0.92,
+"confidence_factors": [
+  "'for <name>' signature line: 0.80",
+  "also read by top of page 1 (letterhead) (0.60): 1-(1-0.80)x(1-0.60) = 0.92"
+],
+"source": {"page_number": 1, "matched_text": "for Shree Ganesh Electricals",
+           "bbox": [393.69, 518.91, 495.74, 530.61], "source": "native"},
+"bbox_precision": "exact"
+```
+
+The confidence decides the field's **status**:
+
+| Status | Meaning |
+|---|---|
+| `found` | confidence 0.80 or more |
+| `uncertain` | a value was read, but confidence is below 0.80. The value is kept, so check it |
+| `conflict` | two different values with confidence within 0.05 of each other. The value is left empty and both are listed in `alternatives` |
+| `missing` | nothing was found. The value is empty, and nothing was made up |
+| `invalid` | the value fails a hard format rule |
+
+Each value also records its **provenance**:
+
+- `extracted`: copied as printed
+- `normalized`: `27-Nov-2026` became `2026-11-27`, `Rs. 60,652.00` became `60652.0`
+- `computed`: worked out from other values, never printed; the note says how
+
+### 8.6 Checks
+
+Checks **never change a value**. Each check reports one of three outcomes:
+
+- **passed**
+- **failed**, with `expected`, `actual` and `difference`
+- **could not run** (`passed: null`), because a value it needs is missing
+
+| Check | Severity if it fails |
+|---|---|
+| Each line: quantity x rate = amount | warning (row marked `uncertain`) |
+| Sum of line amounts = subtotal | error |
+| CGST = SGST | warning |
+| Tax = base x rate (e.g. 9% of 51,400 = 4,626) | warning |
+| IGST is not charged together with CGST/SGST | error |
+| Total tax = sum of the taxes | warning |
+| Grand total = subtotal - discount + taxes + charges + round off (within 1.00, or 0.05 when a round-off line is printed) | error |
+| Amount in words = grand total | error |
+| Due date is not before the invoice date | warning |
+| Supplier and customer GSTIN differ; same state uses CGST+SGST, different states use IGST | warning |
+
+The GSTIN **check digit** (the last character is a checksum) is checked
+on every GSTIN. The made-up GSTINs in the generated test invoices fail
+it, as they should, so those fields come out `uncertain`.
+
+### 8.7 Status of the whole result
+
+| Status | When |
+|---|---|
+| `complete` | All required fields `found` (invoice number, invoice date, supplier, customer, grand total), every check that could run passed, no warnings |
+| `complete_with_warnings` | Required fields found, but optional fields are uncertain or a warning-level check failed. `status_reason` lists them |
+| `needs_review` | A required field is missing, uncertain or in conflict, an error-level check failed, or extraction was forced. Reasons are in `review_reasons` |
+| `skipped` | Layer 2 rejected the document or sent it to review, or there is no extractor for its type yet |
+| `failed` | Something went wrong inside. The error is in `status_reason`; the program does not crash |
+
+A missing **optional** field (PO number, due date, GSTIN ...) never blocks
+a document.
+
+### 8.8 Results on the generated documents
+
+These were run on the fictional documents from section 6.9, using their
+saved Layer 1 results. Every value below was compared by hand with the
+document text.
+
+| File | Result | Notes |
+|---|---|---|
+| 01 GST invoice (Tally, digital) | complete_with_warnings | All 20 fields found are correct, both line items, 7/7 checks pass (46,000 + 5,400 + 2 x 4,626 = 60,652; words = total). Due date computed from `30 Days`. Uncertain: supplier address (letterhead only) and the made-up GSTINs (check digit) |
+| 02 US invoice (digital) | complete_with_warnings | All correct incl. sales tax 0.00 and late fee 69.50; 1,215 + 0 + 69.50 = 1,284.50 passes. `Net 30` uncertain (no label) |
+| 03 pharmacy bill (scan) | needs_review | Bill no., date (2 Dec, DMY noted), customer, gross 393.00 - discount 19.65 = net 373.35 passes. Supplier only from the letterhead (0.57), so review. Line items not read (scan) |
+| 04 US invoice (phone photo) | complete_with_warnings | Same values as 02, read through OCR; line items not read (scan) |
+| 14 blurry scan | skipped | Layer 2 rejected it |
+| 15 sideways scan, 16 PO + invoice in one file, 12 quotation | skipped | Layer 2 sent them to review; its reason is repeated |
+| 05 purchase order | skipped | No PO extractor yet |
+
+This is a check on 6 self-made documents, **not** a measure of accuracy
+on real invoices.
+
+---
+
+## 9. Testing
+
+**138 automated tests**, all passing: 27 for Layer 1 in
+`tests/test_parser.py`, 47 for Layer 2 in `tests/test_gating.py`, 18
+for the web UI in `tests/test_web.py` (section 7.5), and 46 for Layer 3
+in `tests/test_extract_core.py` (27) and `tests/test_extract_invoice.py` (19).
+
+Layer 3 tests:
+
+| Area | What is tested |
+|---|---|
+| Normalising | Indian and Western amounts, `Rs.` / `$` / `INR`, `(500.00)` as negative; dates in 7 formats, ambiguous `02/12/2026` noted, impossible dates refused; amounts in words (lakh, cents); quantities `40 Nos`; GSTIN check digit |
+| Evidence | The second `Dated` points at its own box; `1` is not found inside `1,150.00`; **every value, raw text and alternative really exists on its page** |
+| Choosing | Two methods agreeing raise confidence (and say how); two different values -> `conflict`, value left empty; OCR confidence lowers confidence |
+| Tally-style PDF (real Layers 1 + 2) | Every printed field, 2 line items with row checks, exact boxes, every check passes; due date computed from `30 Days` and marked `computed` |
+| Planted mistakes | Grand total 1,000 off: check fails with expected / actual / difference, value kept, status `needs_review`. Words disagree with total. IGST inside one state. IGST together with CGST |
+| Text invoices | US invoice (sales tax, late fee, `payable to`); supplier only from letterhead -> `uncertain`, review; missing optional fields don't block; missing grand total -> `needs_review`; two invoice numbers -> conflict |
+| Routing | Not extracted when sent to review, unless forced (then marked); rejected never extracted; no extractor yet -> skipped; another document's gating result -> failed; an internal error -> `failed`, never a crash |
+| Other | Same output twice; an OCR'd image end to end (line-level boxes, OCR factor); the command line |
 
 Layer 2 tests mostly build `ParsedDocument` objects straight from text,
 so they're fast and need no OCR:
@@ -829,7 +1034,7 @@ with average confidence 0.97. The only mistake: `TAX INVOICE` became
 
 ---
 
-## 9. Commands you will use
+## 10. Commands you will use
 
 Open PowerShell, then:
 
@@ -850,16 +1055,22 @@ Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass   # only this window
 | **Parse + gate** every file in a folder | `python -m app.gating sample_documents` |
 | Parse + gate one file, show the evidence | `python -m app.gating path\to\file.pdf --evidence` |
 | Gate an existing Layer 1 result (no re-parsing) | `python -m app.gating output\sample.parsed.json` |
-| Run all tests (92) | `python -m pytest` |
+| **Parse + gate + extract** every file in a folder | `python -m app.extractor sample_documents` |
+| Same, showing every field, line item and check | `python -m app.extractor path\to\invoice.pdf --fields` |
+| Extract from an existing Layer 1 result | `python -m app.extractor output\sample.parsed.json` |
+| Extract although Layer 2 sent it to review | `python -m app.extractor file.pdf --force` |
+| Run all tests (138) | `python -m pytest` |
 | Make the 17 fictional test documents | `python tests/make_realistic_samples.py` |
 | Score Layer 1 + 2 against an answer key | `python tests/evaluate_samples.py [folder]` |
 | Run only Layer 2 tests | `python -m pytest tests/test_gating.py` |
 | Make the fake scanned invoice again | `python tests/make_sample_scan.py` |
 | Re-download models (if `models/` is deleted) | `python app/utils/download_models.py` |
 
-Results are saved in `output/<file name>.parsed.json` (Layer 1) and
-`output/<file name>.gating.json` (Layer 2). `python -m app.gating` exits
-with code 1 if any document was rejected.
+Results are saved in `output/<file name>.parsed.json` (Layer 1),
+`output/<file name>.gating.json` (Layer 2) and
+`output/<file name>.extraction.json` (Layer 3). `python -m app.gating`
+exits with code 1 if any document was rejected; `python -m app.extractor`
+if any extraction failed or needs review.
 
 To tune Layer 2, change numbers in `app/gating/config.py` (thresholds,
 points) or patterns in `app/gating/rules.py`. When you change a rule,
@@ -868,7 +1079,7 @@ rules produced them.
 
 ---
 
-## 10. Known limitations (to improve later)
+## 11. Known limitations (to improve later)
 
 ### Layer 1 (parsing)
 
@@ -904,6 +1115,19 @@ These limits are why anything uncertain goes to **manual review**, not to
 an extractor: unknown or ambiguous type, low classification confidence,
 very low OCR confidence, and several missing required fields.
 
+### Layer 3 (extraction)
+
+| Limitation | Effect |
+|---|---|
+| Tested on self-made documents only | 6 generated invoices + 46 tests, written by the same author as the rules. This says nothing about accuracy on real invoices yet |
+| Line items only from ruled tables on digital PDFs | Scans and photos: header fields and totals are read, line items are not (`line_items_status: not_supported`). Planned next (M2) |
+| Only invoices | POs, contracts, resumes, technical documents are `skipped` ("no extractor yet") |
+| Supplier without a label is a guess | From the `for <Company>` signature, `payable to ...`, or the top of page 1. The top-of-page guess alone stays `uncertain` (review) |
+| Numeric dates assume day-month-year | `02/12/2026` = 2 December (a note says so). US invoices with numeric dates need `date_order="MDY"` in `config.py` |
+| English labels only | Labels are listed in `app/extractor/invoice/fields.py`; new wording needs a new entry there |
+| Boxes on scans are line boxes | On OCR pages a value's box is its whole text line, not the exact word |
+| Not shown in the web UI yet | Use the command line or the JSON files for now |
+
 ### Web UI
 
 | Limitation | Effect |
@@ -916,7 +1140,7 @@ very low OCR confidence, and several missing required fields.
 
 ---
 
-## 11. Full project layout now
+## 12. Full project layout now
 
 ```
 D:\DocMindAI\
@@ -935,7 +1159,10 @@ D:\DocMindAI\
 │   ├── web\                   WEB UI (python -m app.web)
 │   │   ├── __main__.py, server.py
 │   │   └── static\            index.html, styles.css, app.js
-│   ├── extractor\             LAYER 3 (empty, next)
+│   ├── extractor\             LAYER 3 (invoices built; python -m app.extractor)
+│   │   ├── __init__.py, __main__.py, extract.py, schemas.py, config.py
+│   │   ├── core\              normalize.py, page_index.py, layout.py, candidates.py, tables.py
+│   │   └── invoice\           fields.py (labels), extractor.py, checks.py
 │   └── utils\
 │       ├── ocr_config.py, download_models.py, check_environment.py
 ├── tests\
@@ -943,11 +1170,13 @@ D:\DocMindAI\
 │   ├── test_parser.py         27 Layer 1 tests
 │   ├── test_gating.py         47 Layer 2 tests
 │   ├── test_web.py            18 web UI tests
+│   ├── test_extract_core.py   27 Layer 3 core tests
+│   ├── test_extract_invoice.py 19 invoice extraction tests
 │   ├── make_sample_scan.py    Makes the fake scanned invoice
 │   ├── make_realistic_samples.py  Makes the 17 fictional test documents
 │   └── evaluate_samples.py    Scores Layer 1 + 2 against an answer key
 ├── sample_documents\          sample.pdf, ocr_test.png, sample_scanned_invoice.pdf
-├── output\                    *.parsed.json and *.gating.json results; web\ = UI uploads
+├── output\                    *.parsed.json, *.gating.json, *.extraction.json; web\ = UI uploads
 ├── models\paddlex\            OCR models (~31 MB incl. font)
 ├── requirements.txt           Exact versions (runtime)
 ├── requirements-dev.txt       + pytest
@@ -959,14 +1188,17 @@ D:\DocMindAI\
 
 ---
 
-## 12. What's next
+## 13. What's next
 
 1. **Try your real documents.** Drop a few non-confidential invoices, POs,
    contracts, resumes or scans into the web UI (`python -m app.web --open`),
    or run `python -m app.gating sample_documents --evidence`. This is the most
-   valuable next step: it shows which rules and limits in section 10
+   valuable next step: it shows which rules and limits in section 11
    actually matter for you, and gives real examples to tune against.
-2. **Layer 3, extraction:** for documents routed to `extractor.<type>`,
-   read the actual field values (invoice number, dates, amounts...) into
-   JSON, with the page number and text evidence for every value. Layer 2's
-   field evidence shows where to look.
+2. **Try Layer 3 on real invoices:** `python -m app.extractor <folder> --fields`.
+   Compare a few results with the paper. Wrong or missing values show
+   which labels to add to `app/extractor/invoice/fields.py`.
+3. **Layer 3, next milestones:** M2 line items on scanned / photographed
+   invoices; M3 purchase orders; M4 show extracted fields in the web UI;
+   M5 corrections by a reviewer, saved in a small local SQLite file;
+   M6 contracts, resumes, technical documents.

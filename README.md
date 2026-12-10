@@ -10,7 +10,7 @@ No paid APIs, no GPU, no documents leave this machine.
 |---|---|---|
 | 1. Parsing | `app/parser` | Native PDF text (PyMuPDF) first, OCR (PaddleOCR) only for pages without a text layer; tables via pdfplumber; page numbers preserved |
 | 2. Gating & validation | `app/gating` | Document type, readability, empty/corrupt detection, routing (plain Python) |
-| 3. Extraction | `app/extractor` | Structured JSON fields with page + text evidence; no invented values (to be implemented) |
+| 3. Extraction | `app/extractor` | Invoice fields, line items and arithmetic checks as JSON; every value with page, text, box, method and explainable confidence; nothing invented (other types: next) |
 | Web UI | `app/web` | Local browser UI for Layers 1 + 2 (FastAPI on 127.0.0.1, plain HTML/JS) |
 | Shared | `app/utils` | OCR config, model download, environment check |
 
@@ -141,6 +141,36 @@ r = gate_document(parse_document("sample_documents/sample.pdf"))
 Rules: `app/gating/rules.py`. Thresholds: `app/gating/config.py`.
 Full explanation: `WALKTHROUGH.md` section 6.
 
+## Layer 3 - extraction (`app/extractor`)
+
+Rule-based (no AI models, no network, no new packages). For documents
+Layer 2 routed to `extractor.invoice` it returns an `ExtractionResult`:
+30 invoice fields (number, dates, parties, GSTINs, taxes, totals, amount
+in words ...) and line items from ruled tables. Each value has a status
+(`found` / `uncertain` / `conflict` / `missing` / `invalid`), the exact
+source text, page and box, the method used, and a confidence with the
+steps that produced it. Arithmetic and cross-field checks (lines vs
+subtotal, CGST = SGST, tax = base x rate, grand total, amount in words,
+GSTIN check digit ...) are reported, never used to change a value.
+Result status: `complete` / `complete_with_warnings` / `needs_review` /
+`skipped` / `failed`.
+
+```powershell
+python -m app.extractor sample_documents --fields        # parse + gate + extract, writes output/*.extraction.json
+python -m app.extractor output\sample.parsed.json        # reuse a Layer 1 result
+python -m app.extractor scan.png --force                 # extract although Layer 2 sent it to review (marked as forced)
+```
+
+```python
+from app.extractor import extract_document
+result = extract_document(parsed, gate_document(parsed))
+result.status, result.field("grand_total").value
+```
+
+Labels: `app/extractor/invoice/fields.py`. Thresholds: `app/extractor/config.py`.
+Not yet: line items on scanned pages, other document types, UI display.
+Full explanation: `WALKTHROUGH.md` section 8.
+
 ## Web UI (`app/web`)
 
 ```powershell
@@ -158,7 +188,7 @@ requests. Details: `WALKTHROUGH.md` section 7.
 
 ```powershell
 python -m pip install -r requirements-dev.txt   # once (adds pytest)
-python -m pytest                                 # 92 tests, ~45 s, generated fixtures only
+python -m pytest                                 # 138 tests, ~45 s, generated fixtures only
 python tests/make_sample_scan.py                 # regenerate the synthetic scanned invoice
 ```
 
@@ -179,7 +209,7 @@ DocMindAI/
 │   ├── parser/       pdf_smoke_test.py, ocr_smoke_test.py
 │   ├── gating/
 │   ├── web/          server.py, static/ (UI)
-│   ├── extractor/
+│   ├── extractor/    extract.py, core/ (shared), invoice/
 │   └── utils/        ocr_config.py, download_models.py, check_environment.py
 ├── tests/
 ├── sample_documents/ (git-ignored except the generated test files)
