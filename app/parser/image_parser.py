@@ -57,6 +57,7 @@ def _parse_frame(frame: Image.Image, page_number: int, opts: ParseOptions) -> Pa
         return pr
 
     lines = ocr_engine.ocr_rgb_image(np.asarray(rgb))
+    pr.ocr_applied = True
     if not lines:
         pr.method = "empty"
         return pr

@@ -14,7 +14,6 @@ from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from typing import Optional
 
-from app.parser import ocr_engine
 from app.parser.file_types import IMAGE_TYPES, detect_file_type
 from app.parser.image_parser import parse_image
 from app.parser.options import ParseOptions
@@ -83,7 +82,9 @@ def _finalise(result: ParsedDocument) -> None:
         result.warnings.append("No readable text found in any page")
 
     result.engines = {"pymupdf": _ver("pymupdf"), "pdfplumber": _ver("pdfplumber"), "pillow": _ver("pillow")}
-    if any(p.method == "ocr" for p in result.pages) or ocr_engine.engine_loaded():
+    # Based only on THIS document's pages, never on process state, so the
+    # output doesn't depend on which files were parsed earlier in a batch.
+    if any(p.ocr_applied for p in result.pages):
         result.engines["paddleocr"] = _ver("paddleocr")
         result.engines["paddlepaddle"] = _ver("paddlepaddle")
         result.engines["ocr_models"] = f"{DET_MODEL_NAME} + {REC_MODEL_NAME}"

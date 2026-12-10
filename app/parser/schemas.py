@@ -54,6 +54,7 @@ class PageResult(BaseModel):
     char_count: int = 0
     blocks: list[TextBlock] = Field(default_factory=list)
     tables: list[TableData] = Field(default_factory=list)
+    ocr_applied: bool = False  # True if OCR actually ran on this page
     ocr_mean_confidence: Optional[float] = None
     native_char_count: int = 0
     image_coverage: float = 0.0  # share of page area covered by embedded images

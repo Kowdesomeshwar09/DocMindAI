@@ -176,6 +176,34 @@ def test_wrong_extension_uses_content(png_image, tmp_path):
     assert any("extension" in w for w in doc.warnings)
 
 
+# ---------- determinism ----------
+
+def test_engines_field_independent_of_batch_order(scanned_pdf, native_pdf):
+    """Regression: a native PDF parsed after an OCR'd file must not list OCR engines."""
+    native_first = parse_document(native_pdf).engines
+    scanned = parse_document(scanned_pdf)  # loads the OCR engine in this process
+    native_after = parse_document(native_pdf).engines
+    assert native_after == native_first
+    assert "paddleocr" not in native_after
+    assert "paddleocr" in scanned.engines and scanned.pages[0].ocr_applied
+
+
+def test_ocr_applied_flag(mixed_pdf, blank_pdf):
+    assert [p.ocr_applied for p in parse_document(mixed_pdf).pages] == [False, True]
+    blank = parse_document(blank_pdf)  # OCR ran but found nothing
+    assert blank.pages[0].ocr_applied and "paddleocr" in blank.engines
+
+
+def test_repeat_parse_is_identical(scanned_pdf):
+    def stable(d):
+        data = d.model_dump(mode="json")
+        data.pop("processing_ms"), data.pop("created_at")
+        for p in data["pages"]:
+            p.pop("processing_ms")
+        return data
+    assert stable(parse_document(scanned_pdf)) == stable(parse_document(scanned_pdf))
+
+
 # ---------- helpers / output ----------
 
 def test_sort_reading_order_rows_then_columns():

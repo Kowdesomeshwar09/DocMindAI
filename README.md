@@ -117,11 +117,34 @@ aren't detected; multi-column layouts follow PyMuPDF's top-to-bottom block
 sort; rotated scans beyond a few degrees are not corrected (the
 doc-orientation model is disabled to save RAM).
 
+## Layer 2 - gating and validation (`app/gating`)
+
+Rule-based (no AI models, no network). It reads Layer 1's `ParsedDocument` and returns a
+`GatingResult`: document type (invoice, purchase_order, contract, resume,
+technical_document, unknown) with evidence and confidence, quality score
+0-100, required/optional content checks, a status
+(`valid` / `valid_with_warnings` / `needs_review` / `rejected`) and a
+`routing_target` (`extractor.<type>` / `manual_review` / `rejected`).
+
+```powershell
+python -m app.gating sample_documents --evidence      # parse + gate, writes output/*.gating.json
+python -m app.gating output\sample.parsed.json        # gate an existing Layer 1 result
+```
+
+```python
+from app.parser import parse_document
+from app.gating import gate_document
+r = gate_document(parse_document("sample_documents/sample.pdf"))
+```
+
+Rules: `app/gating/rules.py`. Thresholds: `app/gating/config.py`.
+Full explanation: `WALKTHROUGH.md` section 6.
+
 ## Tests
 
 ```powershell
 python -m pip install -r requirements-dev.txt   # once (adds pytest)
-python -m pytest                                 # 24 tests, ~20 s, generated fixtures only
+python -m pytest                                 # 62 tests, ~30 s, generated fixtures only
 python tests/make_sample_scan.py                 # regenerate the synthetic scanned invoice
 ```
 

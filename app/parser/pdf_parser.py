@@ -96,6 +96,7 @@ def _parse_page(page: pymupdf.Page, page_number: int, opts: ParseOptions) -> Pag
 
     try:
         lines, zoom = _ocr_page(page, opts)
+        pr.ocr_applied = True
     except Exception as exc:  # noqa: BLE001
         if native:
             _fill_native(pr, native)
