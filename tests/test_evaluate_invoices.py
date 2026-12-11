@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 
 from tests import evaluate_invoices as E
-from tests.test_ocr_tables import ITEMS, doc, invoice, ocr_page, run
+from tests.test_ocr_tables import ITEMS, cell, doc, invoice, ocr_page, run
 
 KEY_HEADER = {"invoice_number": "STT/26-27/0142", "invoice_date": "2026-12-05", "cgst_amount": 2520.0,
               "sgst_amount": 2520.0, "igst_amount": None, "grand_total": 33040.0}
@@ -185,3 +185,88 @@ def test_template_and_prefill_are_never_usable_as_is():
     assert t["header"]["grand_total"] == 33040.0 and t["header"]["igst_amount"] == "TODO"   # not found -> TODO, never null
     assert len(t["line_items"]) == 3 and t["verified"] is False and "_prefilled" in t
     assert any("not verified" in e for e in E.key_errors(t))
+
+
+# ---------------------------------------------------------------- G1: kind
+def test_init_never_guesses_the_kind(tmp_path):
+    """A PNG may be a scan or a photo, a PDF may hold a photo: the person chooses."""
+    for name in ("a.pdf", "b.png", "c.jpg"):
+        (tmp_path / name).write_bytes(b"not parsed without --prefill")
+    E.init(tmp_path, None, tmp_path / "out", prefill=False)
+    for name in ("a.pdf", "b.png", "c.jpg"):
+        k = json.loads((tmp_path / f"{name}.expected.json").read_text(encoding="utf-8"))
+        assert k["kind"] == "TODO"
+        assert any("TODO" in e for e in E.key_errors(k))
+
+
+@pytest.mark.parametrize("kind", ["digital or scan", "Photo ", "scanned", "", None])
+def test_invalid_kind_is_refused(kind):
+    k = key()
+    if kind is None:
+        del k["kind"]
+    else:
+        k["kind"] = kind
+    assert any('"kind" must be one of digital, scan, photo' in e for e in E.key_errors(k))
+
+
+@pytest.mark.parametrize("kind", ["digital", "scan", "photo"])
+def test_valid_kinds_are_accepted(kind):
+    assert E.key_errors(key(kind=kind)) == []
+
+
+def test_committed_dry_run_keys_are_still_valid():
+    files = sorted((Path(__file__).parent / "validation_keys").glob("*.expected.json"))
+    assert len(files) == 6
+    for f in files:
+        assert E.key_errors(json.loads(f.read_text(encoding="utf-8"))) == [], f.name
+
+
+def test_kind_drives_the_by_kind_table():
+    a = evaluate(key(kind="photo"))
+    s = E.summarize([a])
+    assert list(s["by_kind"]) == ["photo"] and s["by_kind"]["photo"]["printed"] == 20
+
+
+# ---------------------------------------------------- G2: computed values
+TERMS = cell(700, 180, "Payment Terms: 30 Days")
+
+
+def test_computed_value_for_something_not_printed_is_not_spurious():
+    """The extractor works out the due date from '30 Days' and marks it
+    provenance 'computed'. The due date is not printed (key: null)."""
+    res = evaluate(key(header=dict(KEY_HEADER, due_date=None)), cells=invoice() + [TERMS])
+    rec = next(r for r in res["records"] if r["field"] == "due_date")
+    assert rec["extracted"] == "2027-01-04" and rec["outcome"] == "computed" and rec["cause"] is None
+    c = E._counts(res["records"])
+    assert c["computed"] == 1 and c["spurious"] == 0
+    assert c["printed"] == 20 and c["strict_accuracy"] == 1.0          # not counted in the accuracy
+
+
+def test_read_value_for_something_not_printed_is_still_spurious():
+    res = evaluate(key(header=dict(KEY_HEADER, cgst_amount=None)), cells=invoice() + [TERMS])
+    assert outcomes(res, "cgst_amount") == ["spurious"]
+    assert E._counts(res["records"])["computed"] == 0
+
+
+def test_computed_value_when_the_key_has_a_printed_value_is_scored_normally():
+    right = evaluate(key(header=dict(KEY_HEADER, due_date="2027-01-04")), cells=invoice() + [TERMS])
+    wrong = evaluate(key(header=dict(KEY_HEADER, due_date="2027-01-10")), cells=invoice() + [TERMS])
+    assert outcomes(right, "due_date") == ["correct"] and outcomes(wrong, "due_date") == ["incorrect"]
+
+
+def test_classify_uses_provenance_only_for_not_printed_values():
+    from app.extractor.schemas import ExtractedField
+    computed = ExtractedField(name="due_date", description="", value="2027-01-04", status="found", provenance="computed")
+    read = ExtractedField(name="due_date", description="", value="2027-01-04", status="found", provenance="extracted")
+    assert E.classify(None, computed, "date") == "computed"
+    assert E.classify(None, read, "date") == "spurious"
+    assert E.classify("2027-01-04", computed, "date") == "correct"
+
+
+def test_report_shows_computed_values(tmp_path):
+    res = evaluate(key(header=dict(KEY_HEADER, due_date=None)), cells=invoice() + [TERMS])
+    run_ = {"title": "t", "created": "now", "folder": "f", "extractor_version": "v", "force": False, "refused": [],
+            "summary": E.summarize([res]), "documents": [res]}
+    text = E.write_report(run_, tmp_path)
+    assert "1 computed by the extractor" in text and "0 spurious values" in text
+    assert "| due_date |" not in text                                   # not listed as a failure

@@ -15,10 +15,12 @@ Answer keys are ``*.expected.json`` files next to the documents (or in
                      "unit_price": 2400.0, "amount": {"value": 12000.0, "page": 1, "bbox": [500, 340, 560, 352]}}]}
 
   * a value      = what is PRINTED on the document (amounts / rates as numbers, dates YYYY-MM-DD)
-  * null         = NOT printed on the document: extracting nothing is right, extracting a value is "spurious"
+  * null         = NOT printed on the document: extracting nothing is right, extracting a value is
+                   "spurious" (or "computed" when the extractor marks it as worked out, not read)
   * key left out = not evaluated
   * {"value": v, "page": n, "bbox": [x0, y0, x1, y1]} = also check the evidence location
     (page units of Layer 1: PDF points for PDFs, pixels for images)
+  * "kind" must be digital, scan or photo (chosen by the person, never guessed)
   * files with "verified": false or any "TODO" left are refused
 
 Scoring. Every printed value is one of:
@@ -28,7 +30,9 @@ Scoring. Every printed value is one of:
   incorrect_flagged  wrong value, marked uncertain / invalid
   missing            nothing extracted (status missing or conflict, row not found, document skipped)
 Missing values are never counted as correct. Values that are not printed
-are scored separately: absent_ok or spurious.
+are scored separately: absent_ok (left empty), computed (worked out by the
+extractor and marked provenance "computed", e.g. a due date from "Net 30")
+or spurious (a value read for something that is not printed).
 
 Nothing here changes extraction: the production code is only called. Output
 (it contains document values and page images, so it stays local and
@@ -91,6 +95,10 @@ for _t in ("cgst", "sgst", "igst", "tax"):
     CELL_CATEGORY[f"{_t}_rate"] = CELL_CATEGORY[f"{_t}_amount"] = f"item {_t.upper() if _t != 'tax' else 'GST'}"
 
 PRINTED = ("correct", "correct_flagged", "incorrect", "incorrect_flagged", "missing")
+NOT_PRINTED = ("absent_ok", "computed", "spurious")
+# digital: PDF with a text layer (M1 path); scan: scanned PDF or scanner image;
+# photo: camera / phone picture. Chosen by the person who checks the document.
+KINDS = ("digital", "scan", "photo")
 OUTCOME_COLOR = {"correct": (0, 150, 60), "correct_flagged": (230, 140, 0), "incorrect": (220, 0, 0),
                  "incorrect_flagged": (220, 0, 160), "spurious": (120, 0, 220)}
 
@@ -122,6 +130,8 @@ def key_errors(key: dict) -> list[str]:
         errs.append('"TODO" values left')
     if not key.get("file"):
         errs.append('"file" missing')
+    if key.get("kind") not in KINDS and key.get("kind") != "TODO":   # TODO is reported above
+        errs.append(f'"kind" must be one of {", ".join(KINDS)} (got {key.get("kind")!r})')
     for name in key.get("header", {}):
         if name not in SPEC:
             errs.append(f"unknown header field '{name}'")
@@ -206,7 +216,11 @@ def similarity(a: Any, b: Any) -> float:
 def classify(expected: Any, field: Optional[ExtractedField], vtype: str) -> str:
     got = field.value if field is not None else None
     if expected is None:
-        return "absent_ok" if got is None else "spurious"
+        if got is None:
+            return "absent_ok"
+        # Not printed, but worked out and marked as such by the extractor (a due
+        # date from "Net 30", a sum of charges): not a false reading.
+        return "computed" if field.provenance == "computed" else "spurious"
     if got is None:
         return "missing"
     flagged = field.status != "found"
@@ -425,9 +439,9 @@ def evaluate_document(doc_name: str, parsed: ParsedDocument, result: ExtractionR
         outs = {r["outcome"] for r in row_recs}
         if item is None:
             ro = "missed"
-        elif outs <= {"correct", "absent_ok"}:
+        elif outs <= {"correct", "absent_ok", "computed"}:
             ro = "exact"
-        elif outs <= {"correct", "correct_flagged", "absent_ok"}:
+        elif outs <= {"correct", "correct_flagged", "absent_ok", "computed"}:
             ro = "exact_flagged"
         else:
             ro = "partial"
@@ -437,7 +451,7 @@ def evaluate_document(doc_name: str, parsed: ParsedDocument, result: ExtractionR
                      "cells_correct": sum(r["outcome"] == "correct" for r in row_recs),
                      "cells_printed": sum(r["outcome"] in PRINTED for r in row_recs)})
     for rec in records:
-        if rec["outcome"] in ("correct", "absent_ok"):
+        if rec["outcome"] in ("correct", "absent_ok", "computed"):
             rec.pop("_field", None)
             rec["cause_class"], rec["cause"] = None, None
         else:
@@ -453,7 +467,7 @@ def evaluate_document(doc_name: str, parsed: ParsedDocument, result: ExtractionR
 
 # ------------------------------------------------------------ summary
 def _counts(records: list[dict]) -> dict:
-    c = {k: 0 for k in PRINTED + ("absent_ok", "spurious")}
+    c = {k: 0 for k in PRINTED + NOT_PRINTED}
     for r in records:
         c[r["outcome"]] += 1
     printed = sum(c[k] for k in PRINTED)
@@ -511,11 +525,11 @@ def _show(v: Any) -> str:
 
 def _count_table(title: str, groups: dict[str, dict]) -> list[str]:
     out = [f"| {title} | printed | correct | correct, flagged | incorrect (silent) | incorrect, flagged | missing "
-           "| strict acc. | value acc. | not printed: ok / spurious |", "|---|---|---|---|---|---|---|---|---|---|"]
+           "| strict acc. | value acc. | not printed: empty / computed / spurious |", "|---|---|---|---|---|---|---|---|---|---|"]
     for k, c in groups.items():
         out.append(f"| {k} | {c['printed']} | {c['correct']} | {c['correct_flagged']} | {c['incorrect']} | "
                    f"{c['incorrect_flagged']} | {c['missing']} | {_pct(c['strict_accuracy'])} | "
-                   f"{_pct(c['value_accuracy'])} | {c['absent_ok']} / {c['spurious']} |")
+                   f"{_pct(c['value_accuracy'])} | {c['absent_ok']} / {c['computed']} / {c['spurious']} |")
     return out
 
 
@@ -555,7 +569,8 @@ def write_report(run: dict, out: Path) -> str:
         c = s[name]
         L.append(f"| {name} | {c['printed']} | {_pct(c['strict_accuracy'])} | {_pct(c['value_accuracy'])} | "
                  f"{c['missing']} | {c['incorrect']} | {c['incorrect_flagged']} | {c['correct_flagged']} |")
-    L += ["", f"Not printed on the documents: {o['absent_ok']} correctly left empty, {o['spurious']} spurious values.", "",
+    L += ["", f"Not printed on the documents: {o['absent_ok']} correctly left empty, {o['computed']} computed by the "
+              f"extractor and marked `computed` (e.g. a due date from 'Net 30'; not scored), {o['spurious']} spurious values.", "",
           "**Line items (row level)**", "",
           "| expected rows | extracted rows | exact | exact, some cells flagged | partly wrong / missing | missed | extra | strict row acc. | value row acc. |",
           "|---|---|---|---|---|---|---|---|---|",
@@ -596,7 +611,7 @@ def write_report(run: dict, out: Path) -> str:
             whole_doc[d["document"]] = (c["printed"], d["status_reason"])
             continue
         for r in d["records"]:
-            if r["outcome"] in ("correct", "absent_ok"):
+            if r["outcome"] in ("correct", "absent_ok", "computed"):
                 continue
             where = "header" if r["scope"] == "header" else f"row {r['row']}" + (
                 f" (got row {r['row_match']})" if r["row_match"] not in (None, r["row"]) else "")
@@ -694,6 +709,8 @@ def template(name: str, kind: str, prefill: Optional[ExtractionResult] = None) -
                    "dates as YYYY-MM-DD).",
                    "null = not printed on the document. Delete a key to leave it out of the evaluation.",
                    "Optional: {\"value\": v, \"page\": 1, \"bbox\": [x0, y0, x1, y1]} to also check the evidence box.",
+                   "kind: \"digital\" (PDF with a text layer), \"scan\" (scanned PDF or scanner image) or "
+                   "\"photo\" (camera / phone picture).",
                    "Set \"verified\": true only after checking every value against the document itself."],
          "header": {f: "TODO" for f in TEMPLATE_HEADER},
          "line_items": [{c: "TODO" for c in TEMPLATE_CELLS}]}
@@ -719,13 +736,10 @@ def init(folder: Path, keys_dir: Optional[Path], out_root: Path, prefill: bool) 
     for path in _collect([str(folder)]):
         if path.suffix.lower() == ".json" or path.name in have:
             continue
-        kind = "photo" if path.suffix.lower() in (".jpg", ".jpeg", ".png", ".heic", ".webp") else "digital or scan"
-        result = None
-        if prefill:
-            parsed, result = process(path, cache, False, True)
-            if path.suffix.lower() == ".pdf":
-                kind = "digital" if all(p.method == "native" for p in parsed.pages) else "scan"
-        (kdir / f"{path.name}.expected.json").write_text(json.dumps(template(path.name, kind, result), indent=2,
+        # The kind is NOT guessed: a PNG may be a scan or a photo, a PDF may hold
+        # a photo. The person checking the document chooses it.
+        result = process(path, cache, False, True)[1] if prefill else None
+        (kdir / f"{path.name}.expected.json").write_text(json.dumps(template(path.name, "TODO", result), indent=2,
                                                                      ensure_ascii=False), encoding="utf-8")
         n += 1
         print(f"  wrote {path.name}.expected.json")

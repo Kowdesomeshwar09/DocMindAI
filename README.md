@@ -190,7 +190,7 @@ requests. Details: `WALKTHROUGH.md` section 7.
 
 ```powershell
 python -m pip install -r requirements-dev.txt   # once (adds pytest)
-python -m pytest                                 # 195 tests, ~100 s, generated fixtures only
+python -m pytest                                 # 211 tests, ~75-200 s, generated fixtures only
 python tests/make_sample_scan.py                 # regenerate the synthetic scanned invoice
 ```
 
