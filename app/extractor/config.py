@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-EXTRACTOR_VERSION = "2026.12.10-1"
+EXTRACTOR_VERSION = "2026.12.10-2"
 
 
 @dataclass(frozen=True)
@@ -25,6 +25,7 @@ class ExtractionConfig:
     # Base confidence per extraction method (see core/candidates.py).
     method_confidence: dict[str, float] = field(default_factory=lambda: {
         "table": 0.95,            # cell under a recognised column header / summary row in a ruled table
+        "ocr_table": 0.90,        # cell of a table rebuilt from OCR line boxes (scans, photos); x OCR confidence
         "label_same_line": 0.95,  # "Invoice No: INV-1"
         "label_next_line": 0.90,  # "Invoice No.\nINV-1" (same block or directly below)
         "label_generic": 0.85,    # a generic label ("Date", "Total") picked by position
@@ -41,3 +42,20 @@ class ExtractionConfig:
     sum_tolerance: float = 0.05      # sum of lines vs subtotal, CGST vs SGST
     tax_tolerance: float = 1.00      # tax vs base x rate (rates are often rounded)
     total_tolerance: float = 1.00    # grand total reconciliation without an explicit round-off line
+
+    # --- Tables rebuilt from OCR line boxes (scanned / photographed pages) ---
+    # Header search accepts lines tilted up to this slope (0.25 ~ 14 deg);
+    # beyond ocr_max_tilt (0.14 ~ 8 deg) the rebuilt table is marked unreliable.
+    ocr_header_max_slope: float = 0.25
+    ocr_max_tilt: float = 0.14
+    # Header cells further than this (x line height) from the fitted header line -> poor fit.
+    ocr_header_max_residual: float = 0.35
+    # Blocks whose tilt-corrected centres are within this (x line height) form one line.
+    ocr_line_tolerance: float = 0.6
+    # A vertical gap larger than this (x line height) below the last row ends the table.
+    ocr_end_gap: float = 4.0
+    # Confidence adjustments (written to confidence_factors).
+    ocr_outside_column_penalty: float = 0.05   # cell straddles a column boundary
+    ocr_split_penalty: float = 0.10            # cell split out of a merged OCR line
+    ocr_continuation_penalty: float = 0.10     # page without its own header row
+    ocr_check_bonus: float = 0.10              # a row check using the cell passed

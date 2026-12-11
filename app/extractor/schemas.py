@@ -20,12 +20,12 @@ from pydantic import BaseModel, Field
 
 from app.gating.schemas import Evidence, Issue, Severity
 
-EXTRACTION_SCHEMA_VERSION = "1.0"
+EXTRACTION_SCHEMA_VERSION = "1.1"  # 1.1: line-item source/method/row_text/note, "estimated" boxes, line_items_status "uncertain"
 
 FieldStatus = Literal["found", "uncertain", "conflict", "missing", "invalid"]
 Provenance = Literal["extracted", "normalized", "computed", "user_corrected"]
 ValueType = Literal["text", "id", "date", "amount", "number", "percent", "gstin", "currency"]
-BBoxPrecision = Literal["exact", "line", "block"]
+BBoxPrecision = Literal["exact", "line", "block", "estimated"]  # estimated: part of an OCR line, box from character positions
 Value = Union[float, str, None]
 
 
@@ -85,6 +85,12 @@ class LineItem(BaseModel):
     status: Literal["ok", "uncertain"] = "ok"
     cells: dict[str, ExtractedField] = Field(default_factory=dict)  # description, quantity, unit, unit_price, amount, ...
     checks: list[Check] = Field(default_factory=list)
+    # How the row was read: "table" = Layer 1 ruled table (digital PDF),
+    # "ocr_table" = rebuilt from OCR line boxes on a scanned / photographed page.
+    method: Literal["table", "ocr_table"] = "table"
+    source: Optional[Evidence] = None   # whole row: union box, lowest OCR confidence (OCR tables)
+    row_text: Optional[str] = None      # rebuilt row "Header: text | ..." (NOT a substring of the page text)
+    note: Optional[str] = None          # why the row is uncertain, merged lines, continuation page ...
 
 
 ExtractionStatus = Literal["complete", "complete_with_warnings", "needs_review", "skipped", "failed"]
@@ -107,7 +113,9 @@ class ExtractionResult(BaseModel):
 
     fields: list[ExtractedField] = Field(default_factory=list)
     line_items: list[LineItem] = Field(default_factory=list)
-    line_items_status: Literal["extracted", "not_found", "not_supported", "not_applicable"] = "not_applicable"
+    # uncertain: an item table was found on a scanned page but could not be
+    # rebuilt reliably; whatever rows were read are kept, marked for review.
+    line_items_status: Literal["extracted", "uncertain", "not_found", "not_supported", "not_applicable"] = "not_applicable"
     checks: list[Check] = Field(default_factory=list)
 
     missing_fields: list[str] = Field(default_factory=list)    # required, not found

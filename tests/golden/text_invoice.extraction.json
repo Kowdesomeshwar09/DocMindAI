@@ -1,0 +1,931 @@
+{
+  "rules_version": "2026.12.10-2",
+  "file_name": "doc.pdf",
+  "document_type": "invoice",
+  "extractor": "invoice",
+  "status": "needs_review",
+  "status_reason": "required fields need review: supplier_name",
+  "forced": false,
+  "gating_status": "valid",
+  "gating_route": "extractor.invoice",
+  "fields": [
+    {
+      "name": "invoice_number",
+      "description": "Invoice / bill number",
+      "required": true,
+      "value_type": "id",
+      "status": "found",
+      "value": "BOS/2026/118",
+      "raw_value": "BOS/2026/118",
+      "provenance": "extracted",
+      "method": "label_same_line",
+      "confidence": 0.95,
+      "confidence_factors": [
+        "label with value on the same line: 0.95"
+      ],
+      "source": {
+        "rule_id": "invoice.invoice_number.label_same_line",
+        "description": "Invoice / bill number",
+        "page_number": 1,
+        "matched_text": "Invoice No: BOS/2026/118",
+        "weight": null,
+        "bbox": [
+          50.0,
+          80.0,
+          500.0,
+          96.0
+        ],
+        "source": "native",
+        "ocr_confidence": null
+      },
+      "bbox_precision": "block",
+      "alternatives": [],
+      "validation": {
+        "status": "not_checked",
+        "messages": []
+      },
+      "note": null
+    },
+    {
+      "name": "invoice_date",
+      "description": "Invoice date",
+      "required": true,
+      "value_type": "date",
+      "status": "found",
+      "value": "2026-12-02",
+      "raw_value": "02-12-2026",
+      "provenance": "normalized",
+      "method": "label_same_line",
+      "confidence": 0.99,
+      "confidence_factors": [
+        "label with value on the same line: 0.95",
+        "+0.10 confirmed by check: Due date is not before the invoice date"
+      ],
+      "source": {
+        "rule_id": "invoice.invoice_date.label_same_line",
+        "description": "Invoice date",
+        "page_number": 1,
+        "matched_text": "Invoice Date: 02-12-2026",
+        "weight": null,
+        "bbox": [
+          50.0,
+          100.0,
+          500.0,
+          116.0
+        ],
+        "source": "native",
+        "ocr_confidence": null
+      },
+      "bbox_precision": "block",
+      "alternatives": [],
+      "validation": {
+        "status": "valid",
+        "messages": [
+          "valid calendar date"
+        ]
+      },
+      "note": "numeric date read as day-month-year (configured order)"
+    },
+    {
+      "name": "due_date",
+      "description": "Payment due date",
+      "required": false,
+      "value_type": "date",
+      "status": "found",
+      "value": "2027-01-01",
+      "raw_value": "30 days",
+      "provenance": "computed",
+      "method": "computed",
+      "confidence": 0.8,
+      "confidence_factors": [
+        "computed from other fields: 0.70",
+        "+0.10 confirmed by check: Due date is not before the invoice date"
+      ],
+      "source": {
+        "rule_id": "invoice.payment_terms.label_same_line",
+        "description": "Payment terms",
+        "page_number": 1,
+        "matched_text": "Payment terms: 30 days",
+        "weight": null,
+        "bbox": [
+          50.0,
+          240.0,
+          500.0,
+          256.0
+        ],
+        "source": "native",
+        "ocr_confidence": null
+      },
+      "bbox_precision": "block",
+      "alternatives": [],
+      "validation": {
+        "status": "valid",
+        "messages": [
+          "valid calendar date"
+        ]
+      },
+      "note": "computed: invoice date 2026-12-02 + 30 days from payment terms '30 days'; no due date is printed"
+    },
+    {
+      "name": "po_reference",
+      "description": "Buyer's order / PO number",
+      "required": false,
+      "value_type": "id",
+      "status": "missing",
+      "value": null,
+      "raw_value": null,
+      "provenance": null,
+      "method": null,
+      "confidence": 0.0,
+      "confidence_factors": [],
+      "source": null,
+      "bbox_precision": null,
+      "alternatives": [],
+      "validation": {
+        "status": "not_checked",
+        "messages": []
+      },
+      "note": null
+    },
+    {
+      "name": "payment_terms",
+      "description": "Payment terms",
+      "required": false,
+      "value_type": "text",
+      "status": "found",
+      "value": "30 days",
+      "raw_value": "30 days",
+      "provenance": "extracted",
+      "method": "label_same_line",
+      "confidence": 0.95,
+      "confidence_factors": [
+        "label with value on the same line: 0.95"
+      ],
+      "source": {
+        "rule_id": "invoice.payment_terms.label_same_line",
+        "description": "Payment terms",
+        "page_number": 1,
+        "matched_text": "Payment terms: 30 days",
+        "weight": null,
+        "bbox": [
+          50.0,
+          240.0,
+          500.0,
+          256.0
+        ],
+        "source": "native",
+        "ocr_confidence": null
+      },
+      "bbox_precision": "block",
+      "alternatives": [],
+      "validation": {
+        "status": "not_checked",
+        "messages": []
+      },
+      "note": null
+    },
+    {
+      "name": "place_of_supply",
+      "description": "Place of supply",
+      "required": false,
+      "value_type": "text",
+      "status": "missing",
+      "value": null,
+      "raw_value": null,
+      "provenance": null,
+      "method": null,
+      "confidence": 0.0,
+      "confidence_factors": [],
+      "source": null,
+      "bbox_precision": null,
+      "alternatives": [],
+      "validation": {
+        "status": "not_checked",
+        "messages": []
+      },
+      "note": null
+    },
+    {
+      "name": "currency",
+      "description": "Currency",
+      "required": false,
+      "value_type": "currency",
+      "status": "found",
+      "value": "INR",
+      "raw_value": "INR 10,148.00",
+      "provenance": "normalized",
+      "method": "label_same_line",
+      "confidence": 0.98,
+      "confidence_factors": [
+        "currency of the grand total ('INR 10,148.00'): 0.95",
+        "also read by value pattern without a label (0.60): 1-(1-0.95)x(1-0.60) = 0.98"
+      ],
+      "source": {
+        "rule_id": "invoice.grand_total.label_same_line",
+        "description": "Grand total / amount due",
+        "page_number": 1,
+        "matched_text": "Grand Total: INR 10,148.00",
+        "weight": null,
+        "bbox": [
+          50.0,
+          220.0,
+          500.0,
+          236.0
+        ],
+        "source": "native",
+        "ocr_confidence": null
+      },
+      "bbox_precision": "block",
+      "alternatives": [],
+      "validation": {
+        "status": "not_checked",
+        "messages": []
+      },
+      "note": null
+    },
+    {
+      "name": "supplier_name",
+      "description": "Supplier (seller) name",
+      "required": true,
+      "value_type": "text",
+      "status": "uncertain",
+      "value": "Bright Office Solutions Pvt Ltd",
+      "raw_value": "Bright Office Solutions Pvt Ltd",
+      "provenance": "extracted",
+      "method": "letterhead",
+      "confidence": 0.7,
+      "confidence_factors": [
+        "top of page 1 (letterhead): 0.60",
+        "+0.10 name has a company suffix (Ltd, LLC ...)"
+      ],
+      "source": {
+        "rule_id": "invoice.supplier_name.letterhead",
+        "description": "Supplier (seller) name",
+        "page_number": 1,
+        "matched_text": "Bright Office Solutions Pvt Ltd",
+        "weight": null,
+        "bbox": [
+          50.0,
+          40.0,
+          500.0,
+          56.0
+        ],
+        "source": "native",
+        "ocr_confidence": null
+      },
+      "bbox_precision": "block",
+      "alternatives": [],
+      "validation": {
+        "status": "not_checked",
+        "messages": []
+      },
+      "note": null
+    },
+    {
+      "name": "supplier_address",
+      "description": "Supplier address",
+      "required": false,
+      "value_type": "text",
+      "status": "missing",
+      "value": null,
+      "raw_value": null,
+      "provenance": null,
+      "method": null,
+      "confidence": 0.0,
+      "confidence_factors": [],
+      "source": null,
+      "bbox_precision": null,
+      "alternatives": [],
+      "validation": {
+        "status": "not_checked",
+        "messages": []
+      },
+      "note": null
+    },
+    {
+      "name": "supplier_gstin",
+      "description": "Supplier GSTIN",
+      "required": false,
+      "value_type": "gstin",
+      "status": "uncertain",
+      "value": "27AABCB1234C1Z9",
+      "raw_value": "27AABCB1234C1Z9",
+      "provenance": "extracted",
+      "method": "letterhead",
+      "confidence": 0.68,
+      "confidence_factors": [
+        "top of page 1 (letterhead): 0.60",
+        "+0.10 name has a company suffix (Ltd, LLC ...)",
+        "also read by value pattern without a label (0.60): 1-(1-0.70)x(1-0.60) = 0.88",
+        "-0.20 GSTIN check digit does not match (misread, typo or not a real GSTIN)"
+      ],
+      "source": {
+        "rule_id": "invoice.supplier_gstin.letterhead",
+        "description": "Supplier GSTIN",
+        "page_number": 1,
+        "matched_text": "Bright Office Solutions Pvt Ltd\nGSTIN: 27AABCB1234C1Z9",
+        "weight": null,
+        "bbox": [
+          50.0,
+          60.0,
+          500.0,
+          76.0
+        ],
+        "source": "native",
+        "ocr_confidence": null
+      },
+      "bbox_precision": "block",
+      "alternatives": [],
+      "validation": {
+        "status": "warning",
+        "messages": [
+          "GSTIN check digit does not match (misread, typo or not a real GSTIN)"
+        ]
+      },
+      "note": null
+    },
+    {
+      "name": "customer_name",
+      "description": "Customer (bill-to) name",
+      "required": true,
+      "value_type": "text",
+      "status": "found",
+      "value": "Lakeview Hospitals Ltd",
+      "raw_value": "Lakeview Hospitals Ltd",
+      "provenance": "extracted",
+      "method": "label_same_line",
+      "confidence": 0.95,
+      "confidence_factors": [
+        "label with value on the same line: 0.95"
+      ],
+      "source": {
+        "rule_id": "invoice.customer_name.label_same_line",
+        "description": "Customer (bill-to) name",
+        "page_number": 1,
+        "matched_text": "Bill To: Lakeview Hospitals Ltd",
+        "weight": null,
+        "bbox": [
+          50.0,
+          120.0,
+          500.0,
+          136.0
+        ],
+        "source": "native",
+        "ocr_confidence": null
+      },
+      "bbox_precision": "block",
+      "alternatives": [],
+      "validation": {
+        "status": "not_checked",
+        "messages": []
+      },
+      "note": null
+    },
+    {
+      "name": "customer_address",
+      "description": "Billing address",
+      "required": false,
+      "value_type": "text",
+      "status": "missing",
+      "value": null,
+      "raw_value": null,
+      "provenance": null,
+      "method": null,
+      "confidence": 0.0,
+      "confidence_factors": [],
+      "source": null,
+      "bbox_precision": null,
+      "alternatives": [],
+      "validation": {
+        "status": "not_checked",
+        "messages": []
+      },
+      "note": null
+    },
+    {
+      "name": "customer_gstin",
+      "description": "Customer GSTIN",
+      "required": false,
+      "value_type": "gstin",
+      "status": "missing",
+      "value": null,
+      "raw_value": null,
+      "provenance": null,
+      "method": null,
+      "confidence": 0.0,
+      "confidence_factors": [],
+      "source": null,
+      "bbox_precision": null,
+      "alternatives": [],
+      "validation": {
+        "status": "not_checked",
+        "messages": []
+      },
+      "note": null
+    },
+    {
+      "name": "shipping_name",
+      "description": "Ship-to / consignee name",
+      "required": false,
+      "value_type": "text",
+      "status": "missing",
+      "value": null,
+      "raw_value": null,
+      "provenance": null,
+      "method": null,
+      "confidence": 0.0,
+      "confidence_factors": [],
+      "source": null,
+      "bbox_precision": null,
+      "alternatives": [],
+      "validation": {
+        "status": "not_checked",
+        "messages": []
+      },
+      "note": null
+    },
+    {
+      "name": "shipping_address",
+      "description": "Shipping address",
+      "required": false,
+      "value_type": "text",
+      "status": "missing",
+      "value": null,
+      "raw_value": null,
+      "provenance": null,
+      "method": null,
+      "confidence": 0.0,
+      "confidence_factors": [],
+      "source": null,
+      "bbox_precision": null,
+      "alternatives": [],
+      "validation": {
+        "status": "not_checked",
+        "messages": []
+      },
+      "note": null
+    },
+    {
+      "name": "shipping_gstin",
+      "description": "Consignee GSTIN",
+      "required": false,
+      "value_type": "gstin",
+      "status": "missing",
+      "value": null,
+      "raw_value": null,
+      "provenance": null,
+      "method": null,
+      "confidence": 0.0,
+      "confidence_factors": [],
+      "source": null,
+      "bbox_precision": null,
+      "alternatives": [],
+      "validation": {
+        "status": "not_checked",
+        "messages": []
+      },
+      "note": null
+    },
+    {
+      "name": "subtotal",
+      "description": "Subtotal / taxable value",
+      "required": false,
+      "value_type": "amount",
+      "status": "missing",
+      "value": null,
+      "raw_value": null,
+      "provenance": null,
+      "method": null,
+      "confidence": 0.0,
+      "confidence_factors": [],
+      "source": null,
+      "bbox_precision": null,
+      "alternatives": [],
+      "validation": {
+        "status": "not_checked",
+        "messages": []
+      },
+      "note": null
+    },
+    {
+      "name": "discount",
+      "description": "Discount",
+      "required": false,
+      "value_type": "amount",
+      "status": "missing",
+      "value": null,
+      "raw_value": null,
+      "provenance": null,
+      "method": null,
+      "confidence": 0.0,
+      "confidence_factors": [],
+      "source": null,
+      "bbox_precision": null,
+      "alternatives": [],
+      "validation": {
+        "status": "not_checked",
+        "messages": []
+      },
+      "note": null
+    },
+    {
+      "name": "cgst_rate",
+      "description": "CGST rate (%)",
+      "required": false,
+      "value_type": "percent",
+      "status": "found",
+      "value": 9.0,
+      "raw_value": "9%",
+      "provenance": "normalized",
+      "method": "label_same_line",
+      "confidence": 0.95,
+      "confidence_factors": [
+        "label with value on the same line: 0.95"
+      ],
+      "source": {
+        "rule_id": "invoice.cgst_rate.label_same_line",
+        "description": "CGST rate (%)",
+        "page_number": 1,
+        "matched_text": "CGST 9%: 774.00",
+        "weight": null,
+        "bbox": [
+          50.0,
+          180.0,
+          500.0,
+          196.0
+        ],
+        "source": "native",
+        "ocr_confidence": null
+      },
+      "bbox_precision": "block",
+      "alternatives": [],
+      "validation": {
+        "status": "not_checked",
+        "messages": []
+      },
+      "note": null
+    },
+    {
+      "name": "cgst_amount",
+      "description": "CGST amount",
+      "required": false,
+      "value_type": "amount",
+      "status": "found",
+      "value": 774.0,
+      "raw_value": "774.00",
+      "provenance": "normalized",
+      "method": "label_same_line",
+      "confidence": 0.99,
+      "confidence_factors": [
+        "label with value on the same line: 0.95",
+        "+0.10 confirmed by check: CGST = SGST"
+      ],
+      "source": {
+        "rule_id": "invoice.cgst_amount.label_same_line",
+        "description": "CGST amount",
+        "page_number": 1,
+        "matched_text": "CGST 9%: 774.00",
+        "weight": null,
+        "bbox": [
+          50.0,
+          180.0,
+          500.0,
+          196.0
+        ],
+        "source": "native",
+        "ocr_confidence": null
+      },
+      "bbox_precision": "block",
+      "alternatives": [],
+      "validation": {
+        "status": "valid",
+        "messages": []
+      },
+      "note": null
+    },
+    {
+      "name": "sgst_rate",
+      "description": "SGST / UTGST rate (%)",
+      "required": false,
+      "value_type": "percent",
+      "status": "found",
+      "value": 9.0,
+      "raw_value": "9%",
+      "provenance": "normalized",
+      "method": "label_same_line",
+      "confidence": 0.95,
+      "confidence_factors": [
+        "label with value on the same line: 0.95"
+      ],
+      "source": {
+        "rule_id": "invoice.sgst_rate.label_same_line",
+        "description": "SGST / UTGST rate (%)",
+        "page_number": 1,
+        "matched_text": "SGST 9%: 774.00",
+        "weight": null,
+        "bbox": [
+          50.0,
+          200.0,
+          500.0,
+          216.0
+        ],
+        "source": "native",
+        "ocr_confidence": null
+      },
+      "bbox_precision": "block",
+      "alternatives": [],
+      "validation": {
+        "status": "not_checked",
+        "messages": []
+      },
+      "note": null
+    },
+    {
+      "name": "sgst_amount",
+      "description": "SGST / UTGST amount",
+      "required": false,
+      "value_type": "amount",
+      "status": "found",
+      "value": 774.0,
+      "raw_value": "774.00",
+      "provenance": "normalized",
+      "method": "label_same_line",
+      "confidence": 0.99,
+      "confidence_factors": [
+        "label with value on the same line: 0.95",
+        "+0.10 confirmed by check: CGST = SGST"
+      ],
+      "source": {
+        "rule_id": "invoice.sgst_amount.label_same_line",
+        "description": "SGST / UTGST amount",
+        "page_number": 1,
+        "matched_text": "SGST 9%: 774.00",
+        "weight": null,
+        "bbox": [
+          50.0,
+          200.0,
+          500.0,
+          216.0
+        ],
+        "source": "native",
+        "ocr_confidence": null
+      },
+      "bbox_precision": "block",
+      "alternatives": [],
+      "validation": {
+        "status": "valid",
+        "messages": []
+      },
+      "note": null
+    },
+    {
+      "name": "igst_rate",
+      "description": "IGST rate (%)",
+      "required": false,
+      "value_type": "percent",
+      "status": "missing",
+      "value": null,
+      "raw_value": null,
+      "provenance": null,
+      "method": null,
+      "confidence": 0.0,
+      "confidence_factors": [],
+      "source": null,
+      "bbox_precision": null,
+      "alternatives": [],
+      "validation": {
+        "status": "not_checked",
+        "messages": []
+      },
+      "note": null
+    },
+    {
+      "name": "igst_amount",
+      "description": "IGST amount",
+      "required": false,
+      "value_type": "amount",
+      "status": "missing",
+      "value": null,
+      "raw_value": null,
+      "provenance": null,
+      "method": null,
+      "confidence": 0.0,
+      "confidence_factors": [],
+      "source": null,
+      "bbox_precision": null,
+      "alternatives": [],
+      "validation": {
+        "status": "not_checked",
+        "messages": []
+      },
+      "note": null
+    },
+    {
+      "name": "other_tax",
+      "description": "Other tax (sales tax / VAT)",
+      "required": false,
+      "value_type": "amount",
+      "status": "missing",
+      "value": null,
+      "raw_value": null,
+      "provenance": null,
+      "method": null,
+      "confidence": 0.0,
+      "confidence_factors": [],
+      "source": null,
+      "bbox_precision": null,
+      "alternatives": [],
+      "validation": {
+        "status": "not_checked",
+        "messages": []
+      },
+      "note": null
+    },
+    {
+      "name": "total_tax",
+      "description": "Total tax",
+      "required": false,
+      "value_type": "amount",
+      "status": "missing",
+      "value": null,
+      "raw_value": null,
+      "provenance": null,
+      "method": null,
+      "confidence": 0.0,
+      "confidence_factors": [],
+      "source": null,
+      "bbox_precision": null,
+      "alternatives": [],
+      "validation": {
+        "status": "not_checked",
+        "messages": []
+      },
+      "note": null
+    },
+    {
+      "name": "other_charges",
+      "description": "Other charges (freight, late fee ...)",
+      "required": false,
+      "value_type": "amount",
+      "status": "missing",
+      "value": null,
+      "raw_value": null,
+      "provenance": null,
+      "method": null,
+      "confidence": 0.0,
+      "confidence_factors": [],
+      "source": null,
+      "bbox_precision": null,
+      "alternatives": [],
+      "validation": {
+        "status": "not_checked",
+        "messages": []
+      },
+      "note": null
+    },
+    {
+      "name": "round_off",
+      "description": "Round off",
+      "required": false,
+      "value_type": "amount",
+      "status": "missing",
+      "value": null,
+      "raw_value": null,
+      "provenance": null,
+      "method": null,
+      "confidence": 0.0,
+      "confidence_factors": [],
+      "source": null,
+      "bbox_precision": null,
+      "alternatives": [],
+      "validation": {
+        "status": "not_checked",
+        "messages": []
+      },
+      "note": null
+    },
+    {
+      "name": "grand_total",
+      "description": "Grand total / amount due",
+      "required": true,
+      "value_type": "amount",
+      "status": "found",
+      "value": 10148.0,
+      "raw_value": "INR 10,148.00",
+      "provenance": "normalized",
+      "method": "label_same_line",
+      "confidence": 0.95,
+      "confidence_factors": [
+        "label with value on the same line: 0.95"
+      ],
+      "source": {
+        "rule_id": "invoice.grand_total.label_same_line",
+        "description": "Grand total / amount due",
+        "page_number": 1,
+        "matched_text": "Grand Total: INR 10,148.00",
+        "weight": null,
+        "bbox": [
+          50.0,
+          220.0,
+          500.0,
+          236.0
+        ],
+        "source": "native",
+        "ocr_confidence": null
+      },
+      "bbox_precision": "block",
+      "alternatives": [],
+      "validation": {
+        "status": "not_checked",
+        "messages": []
+      },
+      "note": null
+    },
+    {
+      "name": "amount_in_words",
+      "description": "Amount in words",
+      "required": false,
+      "value_type": "amount",
+      "status": "missing",
+      "value": null,
+      "raw_value": null,
+      "provenance": null,
+      "method": null,
+      "confidence": 0.0,
+      "confidence_factors": [],
+      "source": null,
+      "bbox_precision": null,
+      "alternatives": [],
+      "validation": {
+        "status": "not_checked",
+        "messages": []
+      },
+      "note": null
+    }
+  ],
+  "line_items": [],
+  "line_items_status": "not_found",
+  "checks": [
+    {
+      "code": "cgst_equals_sgst",
+      "description": "CGST = SGST",
+      "passed": true,
+      "severity": "warning",
+      "message": "CGST 774.00 vs SGST 774.00",
+      "fields": [
+        "cgst_amount",
+        "sgst_amount"
+      ],
+      "expected": 774.0,
+      "actual": 774.0,
+      "difference": 0.0
+    },
+    {
+      "code": "grand_total_reconciles",
+      "description": "Grand total = parts",
+      "passed": null,
+      "severity": "warning",
+      "message": "No subtotal or line amounts found, so the grand total cannot be checked.",
+      "fields": [
+        "grand_total"
+      ],
+      "expected": null,
+      "actual": null,
+      "difference": null
+    },
+    {
+      "code": "due_after_invoice_date",
+      "description": "Due date is not before the invoice date",
+      "passed": true,
+      "severity": "warning",
+      "message": "invoice 2026-12-02, due 2027-01-01",
+      "fields": [
+        "invoice_date",
+        "due_date"
+      ],
+      "expected": null,
+      "actual": null,
+      "difference": null
+    }
+  ],
+  "missing_fields": [],
+  "uncertain_fields": [
+    "supplier_name",
+    "supplier_gstin"
+  ],
+  "warnings": [
+    {
+      "code": "line_items_not_found",
+      "severity": "info",
+      "message": "No item table with a description and quantity/amount header was found.",
+      "pages": [],
+      "deduction": 0
+    }
+  ],
+  "review_reasons": [
+    "required fields need review: supplier_name"
+  ],
+  "page_references": [
+    1
+  ]
+}

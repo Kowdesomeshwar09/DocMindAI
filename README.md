@@ -146,7 +146,9 @@ Full explanation: `WALKTHROUGH.md` section 6.
 Rule-based (no AI models, no network, no new packages). For documents
 Layer 2 routed to `extractor.invoice` it returns an `ExtractionResult`:
 30 invoice fields (number, dates, parties, GSTINs, taxes, totals, amount
-in words ...) and line items from ruled tables. Each value has a status
+in words ...) and line items: from ruled tables on digital PDFs, and on
+scanned / photographed pages rebuilt from the OCR boxes (tilt removed,
+columns found from the header and the values). Each value has a status
 (`found` / `uncertain` / `conflict` / `missing` / `invalid`), the exact
 source text, page and box, the method used, and a confidence with the
 steps that produced it. Arithmetic and cross-field checks (lines vs
@@ -168,7 +170,7 @@ result.status, result.field("grand_total").value
 ```
 
 Labels: `app/extractor/invoice/fields.py`. Thresholds: `app/extractor/config.py`.
-Not yet: line items on scanned pages, other document types, UI display.
+Not yet: other document types, UI display.
 Full explanation: `WALKTHROUGH.md` section 8.
 
 ## Web UI (`app/web`)
@@ -188,7 +190,7 @@ requests. Details: `WALKTHROUGH.md` section 7.
 
 ```powershell
 python -m pip install -r requirements-dev.txt   # once (adds pytest)
-python -m pytest                                 # 138 tests, ~45 s, generated fixtures only
+python -m pytest                                 # 175 tests, ~65 s, generated fixtures only
 python tests/make_sample_scan.py                 # regenerate the synthetic scanned invoice
 ```
 

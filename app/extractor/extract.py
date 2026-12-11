@@ -109,6 +109,8 @@ def _extract(parsed: ParsedDocument, gating: GatingResult, cfg: ExtractionConfig
     soft += [f"check '{c.description}'" for c in checks if c.passed is False and c.severity != "error"]
     if bad_rows:
         soft.append(f"line items {bad_rows}")
+    if items_status == "uncertain":
+        soft.append("line-item table (could not be rebuilt reliably)")
     for c in checks:
         if c.passed is False and c.severity != "error":
             warnings.append(Issue(code=c.code, severity="warning", message=c.message))

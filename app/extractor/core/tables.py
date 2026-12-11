@@ -41,17 +41,33 @@ class CellRef:
     evidence: Evidence
     precision: Optional[str]
     order: tuple[int, int]
+    # OCR tables only: the value text when it differs from ``text`` (a
+    # wrapped description: lines joined with spaces), a confidence
+    # adjustment and a note explaining it.
+    display: Optional[str] = None
+    adjust: float = 0.0
+    adjust_reason: str = ""
+    note: Optional[str] = None
 
 
 @dataclass
 class TableRow:
     page: PageResult
-    table: TableData
+    table_index: Optional[int]
+    table_bbox: Optional[BBox]
     row_index: int
     kind: str                      # "item" | "summary"
     label: str                     # description / first cell text
     cells: dict[str, CellRef] = field(default_factory=dict)
     raw: list[Optional[str]] = field(default_factory=list)
+    # "table": Layer 1 ruled table (digital PDF); "ocr_table": rebuilt from
+    # OCR line boxes (core/ocr_tables.py)
+    method: str = "table"
+    source: Optional[Evidence] = None   # whole row (OCR tables)
+    row_text: Optional[str] = None      # cells in column order, " | " separated (OCR tables)
+    notes: list[str] = field(default_factory=list)      # information (e.g. continuation page)
+    problems: list[str] = field(default_factory=list)   # reasons the row needs review
+    empty_columns: list[tuple[str, str]] = field(default_factory=list)  # (role, header) with no text in this row
 
 
 def map_header(row: list[Optional[str]]) -> Optional[dict[str, int]]:
@@ -98,7 +114,7 @@ def read_rows(idx: PageIndex, boxes: Optional[ExactBoxes], table: TableData, rol
             kind = "item"
         else:
             continue
-        row = TableRow(page, table, r_i, kind, label, raw=list(raw))
+        row = TableRow(page, table.table_index, table.bbox, r_i, kind, label, raw=list(raw))
 
         # Row band: exact box of the row's label (digital PDFs), else none.
         band: Optional[BBox] = None

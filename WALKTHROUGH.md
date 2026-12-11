@@ -10,6 +10,8 @@ what each piece does, how it works, and why each decision was made.
   fixes from it (section 6.9), and a local web UI for Layers 1 + 2 (section 7)
 - **Day 2, night (10-12-2026):** Layer 3 started: shared extraction core and
   the invoice extractor, with arithmetic checks (section 8)
+- **Day 3 (11-12-2026):** Layer 3 M2: invoice line items on scanned and
+  photographed pages, rebuilt from OCR boxes (section 8.9)
 
 ### Where things stand now
 
@@ -19,9 +21,9 @@ what each piece does, how it works, and why each decision was made.
 | Layer 1: parsing | Done | 27 |
 | Layer 2: gating and validation (rules `2026.12.10-2`) | Done, tuned once on realistic documents | 47 |
 | Web UI (`python -m app.web --open`) | Done | 18 |
-| Layer 3: extraction, invoices (extractor `2026.12.10-1`) | Invoices done (digital line items; scans: header + totals only). Other types not started | 46 |
+| Layer 3: extraction, invoices (extractor `2026.12.10-2`) | Invoices done, line items from digital tables and from scanned / photographed pages. Other types not started | 83 |
 
-**138 tests, all passing.** Everything is committed on `main`
+**175 tests, all passing.** Changes 1 to 9 are committed on `main`
 (single branch).
 
 ### Change log
@@ -37,6 +39,7 @@ what each piece does, how it works, and why each decision was made.
 | 7 | Layer 2 fixes from that test: two documents in one PDF flagged; `CASH / CREDIT BILL` = invoice; PO supplier never taken from the letterhead; totals from table rows; item table vs header grid; label variants; clearer message for unreadable scans. Score 13/17 -> 15/17 | Section 6.9 |
 | 8 | Local web UI: upload, type + evidence, checks, issues, page viewer with highlighted boxes, re-run, delete | Section 7 |
 | 9 | Layer 3 (M0 + M1): shared core (normalising amounts / dates / words, evidence boxes, candidate choice) and the invoice extractor: 30 fields, line items from ruled tables, 10 arithmetic / cross-field checks, explainable confidence, command line | Section 8 |
+| 10 | Layer 3 M2: line items on scanned / photographed invoices, rebuilt from Layer 1's OCR boxes (header found, tilt removed, columns from header and value positions, wrapped lines, multi-page). Row checks for discount / taxable / CGST / SGST / IGST; empty cells stay `missing`; unreliable tables marked `uncertain`. Schema 1.1 (additive). Snapshot tests prove digital output unchanged | Section 8.9 |
 
 Git history: `5ad39b8` Layer 2, `22a4387` test-document scripts,
 `33d7989` Layer 2 fixes, `033f4a3` web UI.
@@ -834,6 +837,7 @@ Documents that Layer 2 sent to manual review are **skipped**, with Layer
 | `core/layout.py` | Label-to-value: same line (`Invoice No: X`), next line (`Invoice No.` above `X`, checked with boxes), and party sections (`Bill To` + name + address) |
 | `core/candidates.py` | Collects every reading of a field and chooses one, or reports a conflict. Builds the confidence explanation |
 | `core/tables.py` | Item tables: maps headers to columns (description, HSN, qty, rate, amount ...), separates item rows from tax / total rows |
+| `core/ocr_tables.py` | Item tables on scanned / photographed pages, rebuilt from OCR line boxes (section 8.9) |
 | `invoice/fields.py` | The 30 fields and all label wordings (data, not logic: add new wordings here) |
 | `invoice/extractor.py` | The invoice strategies |
 | `invoice/checks.py` | Arithmetic and cross-field checks |
@@ -846,6 +850,7 @@ Every method has a base confidence:
 | Method | Example | Base |
 |---|---|---|
 | Table cell | `Output CGST @ 9%` row, amount column | 0.95 |
+| Table cell rebuilt from OCR boxes (scans, section 8.9) | `12` under `Hours` on a phone photo | 0.90 |
 | Label, value on the same line | `Invoice #: 2026-0412` | 0.95 |
 | Label, value on the next line | `Invoice No.` with `SGE/2026-27/0412` below it (same box, or directly below) | 0.90 |
 | Generic label chosen by position | a plain `Dated`: the one **nearest the invoice number** wins, others get -0.25 | 0.85 |
@@ -914,8 +919,9 @@ Checks **never change a value**. Each check reports one of three outcomes:
 
 | Check | Severity if it fails |
 |---|---|
-| Each line: quantity x rate = amount | warning (row marked `uncertain`) |
-| Sum of line amounts = subtotal | error |
+| Each line: quantity x rate = amount (on scans also: discount, taxable value, CGST / SGST / IGST of the row) | warning (row marked `uncertain`) |
+| Sum of line amounts = subtotal (taxable values when every row has one) | error |
+| Row CGST / SGST / IGST add up to the tax total (scans with tax columns) | warning |
 | CGST = SGST | warning |
 | Tax = base x rate (e.g. 9% of 51,400 = 4,626) | warning |
 | IGST is not charged together with CGST/SGST | error |
@@ -952,8 +958,8 @@ document text.
 |---|---|---|
 | 01 GST invoice (Tally, digital) | complete_with_warnings | All 20 fields found are correct, both line items, 7/7 checks pass (46,000 + 5,400 + 2 x 4,626 = 60,652; words = total). Due date computed from `30 Days`. Uncertain: supplier address (letterhead only) and the made-up GSTINs (check digit) |
 | 02 US invoice (digital) | complete_with_warnings | All correct incl. sales tax 0.00 and late fee 69.50; 1,215 + 0 + 69.50 = 1,284.50 passes. `Net 30` uncertain (no label) |
-| 03 pharmacy bill (scan) | needs_review | Bill no., date (2 Dec, DMY noted), customer, gross 393.00 - discount 19.65 = net 373.35 passes. Supplier only from the letterhead (0.57), so review. Line items not read (scan) |
-| 04 US invoice (phone photo) | complete_with_warnings | Same values as 02, read through OCR; line items not read (scan) |
+| 03 pharmacy bill (scan) | needs_review | Bill no., date (2 Dec, DMY noted), customer, gross 393.00 - discount 19.65 = net 373.35 passes. Supplier only from the letterhead (0.57), so review. Line items: 3 since M2 (section 8.9) |
+| 04 US invoice (phone photo) | complete_with_warnings | Same values as 02, read through OCR. Line items: 2, both correct, since M2 (section 8.9) |
 | 14 blurry scan | skipped | Layer 2 rejected it |
 | 15 sideways scan, 16 PO + invoice in one file, 12 quotation | skipped | Layer 2 sent them to review; its reason is repeated |
 | 05 purchase order | skipped | No PO extractor yet |
@@ -961,14 +967,178 @@ document text.
 This is a check on 6 self-made documents, **not** a measure of accuracy
 on real invoices.
 
+### 8.9 Line items on scanned and photographed pages (M2)
+
+Layer 1 does not see tables on OCR pages: it gives one box per text line
+(text, box, OCR confidence). Layer 3 now rebuilds the item table from those
+boxes in `core/ocr_tables.py`. There is no new model, no new package, and
+OCR is not run again. Digital PDFs still use the ruled-table path. That
+path's output is unchanged, and the snapshot tests in `tests/golden/`
+check this.
+
+**How a table is rebuilt (each page):**
+
+1. **Find the header.** Look for OCR lines that name a column (`Sl`,
+   `Description`, `HSN`, `Qty` / `Hours`, `Rate`, `Disc %`, `Taxable Value`,
+   `GST %`, `CGST`, `Amount` / `Line Total` ...) and lie on one straight
+   line, possibly sloping. It needs at least a description column and a
+   quantity, rate or amount column; the line naming the most columns wins. A header line that OCR read as one block
+   (`Description  Qty  Rate`) is split by its words.
+2. **Straighten the page.** The slope of the header line is the tilt.
+   Every box is turned back by that tilt, x and y, around the header. Row
+   and column work then happens on level boxes. The original boxes are kept
+   and are the ones used as evidence. On sample 04 (phone photo) the tilt
+   is 3.5°; on the 03 bill scan it is 1.8°.
+3. **Columns.**
+   - Each header cell gives a column. Two-line headers are joined:
+     `Taxable` over `Value` is one column. `CGST` over `Rate | Amt` gives
+     `cgst_rate` and `cgst_amount`.
+   - Headers are often left-aligned while the numbers below are
+     right-aligned. So number columns are widened to where their **values**
+     actually are: values in one column overlap from row to row (a "lane"),
+     and lanes are matched to the number headers left to right.
+   - Column borders are half-way between columns.
+4. **Rows.**
+   - Boxes below the header are grouped into lines by their straightened
+     height.
+   - A line with a number or an Sl. no. starts an item.
+   - A line with only text (a wrapped description) joins the nearer item,
+     above or below. If it is equally near both, it joins the one above and
+     a note says so.
+   - A line whose label is a total (`Total`, `CGST @ 9%`, `Sub Total` ...)
+     and which has no quantity *and* rate is a summary line. An item called
+     `Total Station Survey Kit` has both, so it stays an item.
+   - The table ends at the first non-summary line after the totals, at a
+     text-only line wider than half the table (a footer), or at a gap of
+     4 line heights.
+5. **Merged OCR lines.** When OCR read two cells as one line
+   (`5      2,400.00`), the line is split by the estimated position of each
+   word, but only if every part that lands in a number column reads as a
+   number. Each part's box is estimated (`bbox_precision: "estimated"`,
+   -0.10). Otherwise the row is marked `uncertain` with the reason ("OCR
+   read ... as one line across columns Qty, Rate") and nothing is guessed.
+6. **Next pages.**
+   - A page that repeats the header is read the same way.
+   - A page with no header, after a table that did not reach its totals, is
+     read with page 1's columns (scaled to the page width). Those rows get
+     -0.10 and a note.
+7. **When the table is not trusted.** The table is unreliable when:
+   - the tilt is over 8°,
+   - the header cells are not on one line,
+   - more than half of the rows had problems.
+
+   Its rows are kept but marked `uncertain`, `line_items_status` becomes
+   `uncertain`, and the result needs review.
+
+**Cell values and confidence.** Each cell is read with the same rules as
+digital cells (amounts, percentages, quantities). Confidence is built like
+this:
+
+| Step | Effect |
+|---|---|
+| Method base: table cell rebuilt from OCR boxes | 0.90 |
+| x OCR confidence of the line (the lowest, if the cell spans several lines) | e.g. x 0.97 |
+| Cell crosses a column border | -0.05 |
+| Split from a merged OCR line | -0.10 |
+| Continuation page without a header | -0.10 |
+| A row check that uses the cell passes / fails | +0.10 / -0.20 |
+
+A cell below 0.80 is `uncertain`. So OCR confidence 0.55 gives
+0.90 x 0.55 + 0.10 = 0.60, and the cell and its row need review.
+
+**Row checks.** These only run when every input is printed:
+
+- quantity x rate = gross
+- gross - discount (amount or %) = taxable value
+- tax = base x rate (for CGST, SGST, IGST and GST)
+- the amount equals the base, base + taxes, or base x (1 + rate)
+
+A failed check marks the row `uncertain` with expected / actual /
+difference. It never changes a value.
+
+At the document level:
+
+- The sum of the taxable values is compared with the subtotal, when every
+  row has one.
+- The row CGST / SGST / IGST amounts are added up and compared with the
+  tax totals.
+- When rows show a taxable value and a tax-inclusive amount and no tax
+  lines are printed, the grand total check counts the row taxes
+  (amount - taxable value).
+
+**Empty cells stay empty.** A blank cell in a number, HSN or unit column
+becomes `missing` with the note "'Qty' is empty in this row". It is never
+worked out from the other cells (13,000 / 3,250 is not written in as 4).
+A missing quantity or rate marks the row `uncertain`. A missing HSN does
+not.
+
+**Totals on tilted pages.** Layer 1 joins text without straightening it,
+so on a tilted page it can put `Total` next to the line above's amount.
+The straightened table reads the totals too.
+
+- If the page-text reading of a label's line gives a **different** amount
+  from the table, the page-text reading is dropped, and the kept value
+  says why in its confidence factors.
+- If an item row's description starts with a total word
+  (`Total Station ...`), any total read from that line is dropped, with an
+  `item_row_not_a_total` info issue.
+
+**Line-item status** (`line_items_status`):
+
+| Value | When |
+|---|---|
+| `extracted` | Table(s) rebuilt and trusted |
+| `uncertain` (new) | A table was found but could not be rebuilt reliably; rows kept, all marked `uncertain`, warning `line_items_uncertain` |
+| `not_found` | No item-table header on the scanned pages (before M2 this was `not_supported`) |
+
+**Output changes (schema 1.1, additive).** Existing fields are unchanged.
+New fields:
+
+- `LineItem.method`: `table` (digital) or `ocr_table`.
+- `LineItem.source`: the row's evidence, a union box of all its cells.
+- `LineItem.row_text`: the row as read, for example
+  `Qty: 12 | Rate: $85.00`.
+- `LineItem.note`: why a row is uncertain.
+- `bbox_precision: "estimated"` for split cells.
+
+A real result (sample 04, the phone photo, in pixels):
+
+```json
+"method": "ocr_table", "status": "ok",
+"row_text": "Description: Brand identity refresh - concept round | Hours: 12 | Rate: $85.00 | Line Total: $1,020.00",
+"source": {"matched_text": "Brand identity refresh - concept round", "bbox": [148.0, 462.0, 885.0, 533.0],
+           "source": "ocr", "ocr_confidence": 0.9432, "rule_id": "invoice.line_item.ocr_table"},
+"cells": {"quantity": {"value": 12.0, "raw_value": "12", "status": "found", "confidence": 0.9899,
+            "confidence_factors": ["table cell rebuilt from OCR boxes: 0.90", "x OCR confidence 0.99",
+                                   "+0.10 confirmed by row check: amount = quantity x unit price"],
+            "bbox_precision": "line",
+            "source": {"matched_text": "12", "bbox": [589.0, 479.0, 617.0, 505.0], "ocr_confidence": 0.9888}}, ...},
+"checks": [{"code": "row_amount", "passed": true, "message": "quantity x unit price = 1,020.00, row says 1,020.00"}]
+```
+
+**Results on the samples:**
+
+| Sample | Before M2 | Now |
+|---|---|---|
+| 04 US invoice (phone photo, 3.5° tilt) | no items | 2 items, both correct and `ok`; 12 x 85 = 1,020 and 3 x 65 = 195 pass; sum 1,215 = subtotal passes |
+| 03 pharmacy bill (scan, 1.8° tilt) | no items | 3 items, descriptions, batch, rate and amount all correct; sum 393 = gross passes. Item 1 `ok` (2 x 32.50 = 65). Items 2 and 3: OCR found no quantity (the printed `1` was missed), so quantity stays empty and the rows are `uncertain` |
+| Generated scans (straight, +2°, -4°, phone photo, 2-page scanned PDF, wrapped description) | no items | all items, CGST, SGST and total match the answer key (tests) |
+| All 9 digital samples | | output identical to the committed M1 code |
+| 06, 08, 10, 14, 15, 17 (other scans) | | unchanged (not invoices, or rejected by Layer 2) |
+
+**Cost.** No extra OCR and no model. Rebuilding a table takes a few
+milliseconds; OCR still takes about 3.5 s per page.
+
 ---
 
 ## 9. Testing
 
-**138 automated tests**, all passing: 27 for Layer 1 in
+**175 automated tests**, all passing (about 65 s): 27 for Layer 1 in
 `tests/test_parser.py`, 47 for Layer 2 in `tests/test_gating.py`, 18
-for the web UI in `tests/test_web.py` (section 7.5), and 46 for Layer 3
-in `tests/test_extract_core.py` (27) and `tests/test_extract_invoice.py` (19).
+for the web UI in `tests/test_web.py` (section 7.5), and 83 for Layer 3:
+`tests/test_extract_core.py` (27), `tests/test_extract_invoice.py` (19),
+`tests/test_extract_golden.py` (5), `tests/test_ocr_tables.py` (26) and
+`tests/test_extract_invoice_ocr.py` (6).
 
 Layer 3 tests:
 
@@ -982,6 +1152,9 @@ Layer 3 tests:
 | Text invoices | US invoice (sales tax, late fee, `payable to`); supplier only from letterhead -> `uncertain`, review; missing optional fields don't block; missing grand total -> `needs_review`; two invoice numbers -> conflict |
 | Routing | Not extracted when sent to review, unless forced (then marked); rejected never extracted; no extractor yet -> skipped; another document's gating result -> failed; an internal error -> `failed`, never a crash |
 | Other | Same output twice; an OCR'd image end to end (line-level boxes, OCR factor); the command line |
+| Digital output unchanged (M2) | `tests/golden/*.json` were saved from the M1 code **before** any M2 change. Three Tally invoices and two text invoices must still give every saved value; only new keys may be added. `python tests/test_extract_golden.py --update` rewrites them (only after a deliberate change) |
+| Scanned tables, fast (M2) | `tests/test_ocr_tables.py` places OCR lines by hand (text, box, confidence) and builds the page with Layer 1's own reading-order code. Covers: a plain table; tilt -5° to +5° (slope measured within 0.2°), with Layer 1's text mixed up but the table right; 11° marked unreliable; no header; wrapped descriptions (numbers on the first line or centred); empty HSN / Qty left `missing`; OCR confidence 0.55 -> `uncertain`; a planted row error reported, not corrected; `Total Station Survey Kit` / `Discount Coupon Book` kept as items; footer and gap end the table; Disc % / Taxable Value / GST % columns; a two-line `CGST` / `SGST` over `Rate | Amt` header; a merged OCR line split (estimated box) or, if it can't be split, flagged; two pages with a repeated header, a continuation page without one, no continuation after the totals; the real OCR boxes of samples 03 and 04 (`tests/ocr_samples.py`); same output twice; every value's text and box really on its page and inside its row box |
+| Scanned tables, real OCR (M2) | `tests/test_extract_invoice_ocr.py` draws invoices (`tests/scan_invoices.py`: left-aligned headers, right-aligned numbers, ruled) and runs real PaddleOCR + Layers 2 and 3: straight, +2°, -4°, a phone photo (perspective, tilt, shading, blur, JPEG), a 2-page scanned PDF, and a wrapped description with an empty HSN. Each must give the answer key: 3 items, CGST / SGST 2,520.00, total 33,040.00 |
 
 Layer 2 tests mostly build `ParsedDocument` objects straight from text,
 so they're fast and need no OCR:
@@ -1059,7 +1232,8 @@ Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass   # only this window
 | Same, showing every field, line item and check | `python -m app.extractor path\to\invoice.pdf --fields` |
 | Extract from an existing Layer 1 result | `python -m app.extractor output\sample.parsed.json` |
 | Extract although Layer 2 sent it to review | `python -m app.extractor file.pdf --force` |
-| Run all tests (138) | `python -m pytest` |
+| Run all tests (175) | `python -m pytest` |
+| Run only the scanned-table tests (fast) | `python -m pytest tests/test_ocr_tables.py` |
 | Make the 17 fictional test documents | `python tests/make_realistic_samples.py` |
 | Score Layer 1 + 2 against an answer key | `python tests/evaluate_samples.py [folder]` |
 | Run only Layer 2 tests | `python -m pytest tests/test_gating.py` |
@@ -1087,10 +1261,10 @@ rules produced them.
 |---|---|
 | OCR can misread characters | `TAX INVOICE` -> `TAXINVOICE`; worse on blurry scans |
 | Tables without drawn lines are not detected | Columns aligned with spaces only |
-| Tables on scanned pages are not detected | Text is read in rows, but not as a table structure |
+| Tables on scanned pages are not detected | Text is read in rows, but not as a table structure. Since M2, Layer 3 rebuilds **invoice item tables** from the OCR boxes itself (section 8.9) |
 | Multi-column layouts | Read top-to-bottom, which may mix columns |
 | Strongly rotated scans are not straightened | The rotation-fix model is off to save RAM. A page scanned sideways (90°) gives garbage text (seen in the realistic test) |
-| Tilted scans can mix table rows | On a skewed bill, an amount was read on the line before its item |
+| Tilted scans can mix table rows | On a skewed bill, an amount was read on the line before its item. Layer 3 straightens item tables itself (section 8.9); the page text is unchanged |
 | Threshold edge cases | A page with 19 characters goes to OCR, 21 does not |
 | Scanner-made text layers are trusted | Some scanners add their own (often poor) hidden OCR text; we use it as native and don't re-OCR |
 | Mixed pages use one source | A page with typed text AND a scanned image uses one or the other, not both merged |
@@ -1119,8 +1293,16 @@ very low OCR confidence, and several missing required fields.
 
 | Limitation | Effect |
 |---|---|
-| Tested on self-made documents only | 6 generated invoices + 46 tests, written by the same author as the rules. This says nothing about accuracy on real invoices yet |
-| Line items only from ruled tables on digital PDFs | Scans and photos: header fields and totals are read, line items are not (`line_items_status: not_supported`). Planned next (M2) |
+| Tested on self-made documents only | 6 generated invoices, generated scans and 83 tests, written by the same author as the rules. This says nothing about accuracy on real invoices yet |
+| Line items on digital PDFs need ruled tables | A digital invoice whose table has no drawn lines gives no items (scans don't need lines, see below) |
+| Scanned tables need a recognisable header row | No header words (`Description`, `Qty`, `Rate`, `Amount` ...) on the page: no items (`not_found`). English header words only; new wording goes in `OCR_ROLES` in `core/ocr_tables.py` |
+| Scanned tables: tilt up to about 8° | More tilt, or a page turned 90° / upside down, is marked `uncertain` or not read. Layer 1's rotation fix is off (RAM), so sideways scans are rejected by Layer 2 anyway |
+| Scanned tables: one straight tilt per table | Strong curl or a page photographed at a steep angle (perspective) can still mix rows; the row grouping re-fits the slope as it goes, which handles mild perspective only |
+| Cells OCR did not read stay empty | A faint `1` that OCR missed gives an empty, `missing` quantity and an `uncertain` row (sample 03). Empty cells are not OCR'd again |
+| Merged OCR lines | Split only when every part that lands in a number column reads as a number; the split boxes are estimates (`estimated`) |
+| Wrapped text exactly between two rows | Joined to the row above, with a note |
+| Several item tables on one scanned page | Only the first header on each page is used |
+| Box precision on scans | Cells have line boxes (or estimated boxes when split), not word boxes. Layer 1 keeps only axis-aligned boxes, so on a tilted page a box is a little larger than the text |
 | Only invoices | POs, contracts, resumes, technical documents are `skipped` ("no extractor yet") |
 | Supplier without a label is a guess | From the `for <Company>` signature, `payable to ...`, or the top of page 1. The top-of-page guess alone stays `uncertain` (review) |
 | Numeric dates assume day-month-year | `02/12/2026` = 2 December (a note says so). US invoices with numeric dates need `date_order="MDY"` in `config.py` |
@@ -1161,7 +1343,7 @@ D:\DocMindAI\
 │   │   └── static\            index.html, styles.css, app.js
 │   ├── extractor\             LAYER 3 (invoices built; python -m app.extractor)
 │   │   ├── __init__.py, __main__.py, extract.py, schemas.py, config.py
-│   │   ├── core\              normalize.py, page_index.py, layout.py, candidates.py, tables.py
+│   │   ├── core\              normalize.py, page_index.py, layout.py, candidates.py, tables.py, ocr_tables.py
 │   │   └── invoice\           fields.py (labels), extractor.py, checks.py
 │   └── utils\
 │       ├── ocr_config.py, download_models.py, check_environment.py
@@ -1172,6 +1354,12 @@ D:\DocMindAI\
 │   ├── test_web.py            18 web UI tests
 │   ├── test_extract_core.py   27 Layer 3 core tests
 │   ├── test_extract_invoice.py 19 invoice extraction tests
+│   ├── test_extract_golden.py  5 snapshot tests: digital output unchanged (golden\*.json)
+│   ├── test_ocr_tables.py      26 scanned-table tests (hand-placed OCR boxes)
+│   ├── test_extract_invoice_ocr.py 6 scanned-table tests with real OCR
+│   ├── scan_invoices.py       Draws fictional scanned / photographed invoices
+│   ├── ocr_samples.py         Real OCR boxes of the fictional samples 03 and 04
+│   ├── golden\                Saved M1 results of the digital test invoices
 │   ├── make_sample_scan.py    Makes the fake scanned invoice
 │   ├── make_realistic_samples.py  Makes the 17 fictional test documents
 │   └── evaluate_samples.py    Scores Layer 1 + 2 against an answer key
@@ -1198,7 +1386,7 @@ D:\DocMindAI\
 2. **Try Layer 3 on real invoices:** `python -m app.extractor <folder> --fields`.
    Compare a few results with the paper. Wrong or missing values show
    which labels to add to `app/extractor/invoice/fields.py`.
-3. **Layer 3, next milestones:** M2 line items on scanned / photographed
-   invoices; M3 purchase orders; M4 show extracted fields in the web UI;
+3. **Layer 3, next milestones:** (M2, line items on scanned / photographed
+   invoices, is done: section 8.9.) M3 purchase orders; M4 show extracted fields in the web UI;
    M5 corrections by a reviewer, saved in a small local SQLite file;
    M6 contracts, resumes, technical documents.

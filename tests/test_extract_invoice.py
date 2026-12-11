@@ -301,7 +301,8 @@ def test_ocr_image_invoice(tmp_path):
     f = r.field("invoice_number")
     assert f.source.source == "ocr" and f.bbox_precision == "line"
     assert any("OCR confidence" in x for x in f.confidence_factors)
-    assert r.line_items_status == "not_supported"
+    # no item table in this image: said so, nothing invented (M2 rebuilds tables only when a header exists)
+    assert r.line_items_status == "not_found" and r.line_items == []
     assert_evidence_is_real(r, doc)
 
 
@@ -311,6 +312,6 @@ def test_cli_on_parsed_json(tmp_path, tally, capsys):
     out_dir = tmp_path / "out"
     code = extractor_cli([str(src), "--out-dir", str(out_dir), "--fields"])
     out = json.loads((out_dir / "tally.extraction.json").read_text(encoding="utf-8"))
-    assert out["extractor"] == "invoice" and out["schema_version"] == "1.0"
+    assert out["extractor"] == "invoice" and out["schema_version"] == "1.1"
     assert code == 0
     assert "STT/26-27/0091" in capsys.readouterr().out

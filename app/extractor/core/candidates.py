@@ -21,6 +21,7 @@ from app.gating.schemas import Evidence
 
 METHOD_LABEL = {
     "table": "table cell",
+    "ocr_table": "table cell rebuilt from OCR boxes",
     "label_same_line": "label with value on the same line",
     "label_next_line": "label with value on the next line",
     "label_generic": "generic label chosen by position",
@@ -52,6 +53,7 @@ class Cand:
     factors: list[str] = field(default_factory=list)
     provenance: str = "extracted"
     note: Optional[str] = None
+    anchor: Optional[tuple[int, int]] = None  # (page, label position) of a summary line, e.g. "Total"
 
 
 def new_cand(cfg: ExtractionConfig, method: str, value: Value, raw: str, evidence: Evidence,

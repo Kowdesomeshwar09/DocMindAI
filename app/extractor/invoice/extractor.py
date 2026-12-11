@@ -5,9 +5,10 @@ next line, checked with boxes) -> generic labels chosen by position ->
 signature / letterhead heuristics. Every candidate keeps its evidence;
 ``core.candidates.resolve`` chooses, or reports a conflict.
 
-Line items are read from Layer 1's ruled tables (digital PDFs). Tables on
-scanned / photographed pages are not extracted yet (planned M2) and this is
-reported, not hidden.
+Line items: digital PDF pages -> Layer 1's ruled tables (unchanged since
+M1). Scanned / photographed pages -> tables rebuilt from OCR line boxes
+(core/ocr_tables.py, M2). A table that cannot be rebuilt reliably is kept,
+marked "uncertain", never silently dropped or guessed.
 """
 
 from __future__ import annotations
@@ -18,16 +19,17 @@ from dataclasses import dataclass
 from typing import Optional
 
 from app.extractor.config import ExtractionConfig
-from app.extractor.core.candidates import Cand, FieldSpec, flag, new_cand, resolve
+from app.extractor.core.candidates import Cand, FieldSpec, flag, missing, new_cand, resolve
 from app.extractor.core.layout import DOUBLE_SPACE, SEP_RE, Reading, follow_lines, labeled_values, near
 from app.extractor.core.normalize import (
-    GSTIN_RE, find_amounts, gstin_checksum_ok, is_money_like, parse_amount, parse_date, parse_percent,
-    parse_quantity, words_to_number,
+    GSTIN_RE, find_amounts, gstin_checksum_ok, is_money_like, parse_amount, parse_date, parse_number,
+    parse_percent, parse_quantity, words_to_number,
 )
+from app.extractor.core.ocr_tables import AMOUNT_ROLES, PERCENT_ROLES, OcrTable, SummaryLine, reconstruct
 from app.extractor.core.page_index import ExactBoxes, PageIndex, make_evidence, union
 from app.extractor.core.tables import TableRow, find_item_tables, read_rows
 from app.extractor.invoice import fields as L
-from app.extractor.invoice.checks import run_checks
+from app.extractor.invoice.checks import apply_row_checks, ocr_row_checks, run_checks
 from app.extractor.schemas import Check, ExtractedField, LineItem
 from app.gating.schemas import Issue
 from app.gating.validators import COMPANY
@@ -233,19 +235,21 @@ class InvoiceExtractor:
     def _summary_cand(self, ctx: Ctx, idx: PageIndex, C, charges, name: str, method: str, label_start: int,
                       span: tuple[int, int], value: float, label_text: str) -> None:
         context = (label_start, span[1])
+        anchor = (idx.page.page_number, label_start)
         if name == "grand_total_generic":
             self._add(ctx, C, "grand_total", idx, method, value, context, span, "generic_total",
-                      -0.10, "generic 'Total' label")
+                      -0.10, "generic 'Total' label").anchor = anchor
             return
         if name == "other_charges":
             key = re.sub(r"\W+", " ", label_text.split(":")[0]).strip().lower()
             ev, precision = make_evidence(idx, context, span, "invoice.other_charges", "Other charge", ctx.boxes)
             cand = new_cand(ctx.cfg, method, value, idx.text[span[0]:span[1]], ev, precision,
                             (idx.page.page_number, span[0]))
+            cand.anchor = anchor
             if key not in charges or cand.confidence > charges[key].confidence:
                 charges[key] = cand
             return
-        self._add(ctx, C, name, idx, method, value, context, span, method)
+        self._add(ctx, C, name, idx, method, value, context, span, method).anchor = anchor
         if name in ("cgst_amount", "sgst_amount", "igst_amount"):
             m = re.search(r"(\d{1,2}(?:\.\d{1,2})?)\s*%", idx.text[label_start:span[0]])
             if m:
@@ -389,7 +393,26 @@ class InvoiceExtractor:
         cfg = ctx.cfg
         items: list[LineItem] = []
         saw_table = False
+        ocr_tables: list[OcrTable] = []
+        carry = None
         for idx in ctx.pages:
+            if idx.page.method == "ocr":
+                # scanned / photographed page: rebuild the table from OCR boxes
+                table = reconstruct(idx, cfg, lambda t: L.summary_field(t) is not None, carry)
+                carry = None
+                if table is None:
+                    continue
+                ocr_tables.append(table)
+                for line in table.summaries:
+                    self._ocr_summary(ctx, idx, C, charges, line)
+                for row in table.rows:
+                    items.append(self._ocr_item(ctx, row, len(items) + 1))
+                self._drop_item_row_totals(idx, table, C, charges, issues)
+                if table.rows and not table.reached_summary:
+                    carry = table.geometry(idx.page.width)   # may continue on the next page
+                continue
+            carry = None
+            # digital page: Layer 1 ruled tables (M1 path, unchanged)
             for table, roles, header in find_item_tables(idx.page):
                 saw_table = True
                 for row in read_rows(idx, ctx.boxes, table, roles, header, lambda t: L.summary_field(t) is not None):
@@ -397,14 +420,26 @@ class InvoiceExtractor:
                         self._summary_row(ctx, idx, C, charges, row)
                     else:
                         items.append(self._item(ctx, row, len(items) + 1))
+        unreliable = [t for t in ocr_tables if not t.reliable]
+        empty = [t for t in ocr_tables if not t.rows and not t.summaries]
+        if unreliable or (empty and not items):
+            bad = unreliable or empty
+            pages = sorted({t.page_number for t in bad})
+            why = "; ".join(dict.fromkeys(p for t in unreliable for p in t.problems)) or \
+                "an item-table header was found but no item rows could be rebuilt under it"
+            issues.append(Issue(code="line_items_uncertain", severity="warning", pages=pages,
+                                message=f"Item table on scanned page(s) {', '.join(map(str, pages))} could not be "
+                                        f"rebuilt reliably: {why}. Rows that were read are kept and marked for review."))
+            return items, "uncertain"
         if items:
             return items, "extracted"
         ocr_pages = [i.page.page_number for i in ctx.pages if i.page.method == "ocr"]
         if ocr_pages and not saw_table:
-            issues.append(Issue(code="line_items_not_supported", severity="info", pages=ocr_pages,
-                                message="Line items on scanned or photographed pages are not extracted yet "
-                                        "(planned next). Totals and header fields were still read."))
-            return items, "not_supported"
+            issues.append(Issue(code="line_items_not_found", severity="info", pages=ocr_pages,
+                                message="No item-table header (a description column and a quantity / amount "
+                                        "column) was found on the scanned pages. Totals and header fields were "
+                                        "still read."))
+            return items, "not_found"
         issues.append(Issue(code="line_items_not_found", severity="info",
                             message="No item table with a description and quantity/amount header was found."))
         return items, "not_found"
@@ -419,7 +454,7 @@ class InvoiceExtractor:
             return
         cell, a = amounts[-1]  # the amount column is the last one with money in it
         span = (cell.order[1], cell.order[1] + len(cell.text))
-        label_span = idx.find(label.text, 0, row.table.bbox) if label else None
+        label_span = idx.find(label.text, 0, row.table_bbox) if label else None
         context = (min(label_span[0], span[0]), max(label_span[1], span[1])) if label_span else span
         cand = new_cand(ctx.cfg, "table", a.value, cell.text, cell.evidence, cell.precision, cell.order,
                         adjust=-0.10 if name == "grand_total_generic" else 0.0,
@@ -444,7 +479,7 @@ class InvoiceExtractor:
 
     def _item(self, ctx: Ctx, row: TableRow, index: int) -> LineItem:
         cfg = ctx.cfg
-        item = LineItem(index=index, page_number=row.page.page_number, table_index=row.table.table_index,
+        item = LineItem(index=index, page_number=row.page.page_number, table_index=row.table_index,
                         row_index=row.row_index)
         readers = {
             "description": lambda t: t, "hsn_sac": lambda t: t, "unit": lambda t: t,
@@ -490,6 +525,134 @@ class InvoiceExtractor:
                     flag(f, "warning", "row does not add up (quantity x unit price != amount)", cfg)
         if any(f.status != "found" for f in item.cells.values()):
             item.status = "uncertain"
+        return item
+
+    # ------------------------------------------- OCR tables (scans, photos)
+    def _ocr_summary(self, ctx: Ctx, idx: PageIndex, C, charges, line: SummaryLine) -> None:
+        """A Total / tax / subtotal line inside a table rebuilt from OCR boxes."""
+        name = L.summary_field(line.label)
+        if not name:
+            return
+        target = "grand_total" if name == "grand_total_generic" else name
+        a0, a1 = line.amount_span
+        l0, l1 = line.label_span
+        page = idx.page.page_number
+        pool = list(charges.values()) if target == "other_charges" else C.get(target, [])
+        # The same printed line already read from the page text with the same
+        # value: one reading, not two.
+        if any(c.order == (page, a0) or (c.anchor == (page, l0) and abs(float(c.value) - line.value) < 0.005)
+               for c in pool):
+            return
+        # The page text put a DIFFERENT amount on this label's line: on a tilted
+        # scan Layer 1 can join a label with the next row's amount. The
+        # tilt-corrected table is the better reading of this line; the text
+        # reading is dropped and the reason recorded.
+        dropped = [c for c in pool if c.anchor == (page, l0)]
+        if target == "other_charges":
+            for k in [k for k, c in charges.items() if c in dropped]:
+                del charges[k]
+        elif dropped:
+            C[target] = [c for c in C[target] if c not in dropped]
+        between = idx.text[l1:a0] if l1 <= a0 else "\n"
+        context = (l0, a1) if "\n" not in between and len(between) < 80 else (a0, a1)
+        ev, precision = make_evidence(idx, context, (a0, a1), f"invoice.{name}.ocr_table",
+                                      f"{line.label} (table row rebuilt from OCR boxes)", None)
+        cand = new_cand(ctx.cfg, "ocr_table", line.value, idx.text[a0:a1], ev, precision, (idx.page.page_number, a0),
+                        adjust=-0.10 if name == "grand_total_generic" else 0.0, adjust_reason="generic 'Total' row")
+        cand.anchor = (page, l0)
+        for c in dropped:
+            cand.factors.append(f"page-text reading {c.raw!r} for '{line.label}' dropped: the tilt-corrected "
+                                f"table puts {line.value:,.2f} on that line")
+        if name == "other_charges":
+            key = re.sub(r"\W+", " ", line.label.split(":")[0]).strip().lower()
+            if key not in charges or cand.confidence > charges[key].confidence:
+                charges[key] = cand
+            return
+        C[target].append(cand)
+        if name in ("cgst_amount", "sgst_amount", "igst_amount"):
+            m = re.search(r"(\d{1,2}(?:\.\d{1,2})?)\s*%", idx.text[l0:l1])
+            if m:
+                self._add(ctx, C, name.replace("_amount", "_rate"), idx, "ocr_table", float(m.group(1)),
+                          (l0, l1), (l0 + m.start(), l0 + m.end()), "ocr_table")
+
+    @staticmethod
+    def _drop_item_row_totals(idx: PageIndex, table: OcrTable, C, charges, issues: list[Issue]) -> None:
+        """An item described "Total Station Survey Kit" or "Discount Coupon
+        Book" has a quantity and a rate, so the table keeps it as an item; the
+        page-text reader saw a "Total" / "Discount" label on that line. Such
+        readings are dropped, and the result says so."""
+        page = idx.page.page_number
+        rows = {(page, r.cells["description"].order[1]): r.label for r in table.rows if "description" in r.cells}
+        for name in list(C):
+            for c in [c for c in C[name] if c.anchor in rows]:
+                C[name].remove(c)
+                issues.append(Issue(code="item_row_not_a_total", severity="info", pages=[page],
+                                    message=f"'{rows[c.anchor]}' is an item row (it has a quantity and a rate), so "
+                                            f"its amount {c.raw} was not used as {name.replace('_', ' ')}."))
+        for key in [k for k, c in charges.items() if c.anchor in rows]:
+            del charges[key]
+
+    @staticmethod
+    def _read_ocr_cell(role: str, text: str) -> tuple[str, str, object]:
+        """(cell name, value type, value or None) for one OCR table cell."""
+        t = text.strip()
+        if role == "quantity":
+            q = parse_quantity(t)
+            return role, "number", q[0] if q else None
+        if role in PERCENT_ROLES:
+            v = parse_percent(t)
+            return role, "percent", v if v is not None else parse_number(t)
+        if role == "discount":
+            a = parse_amount(t)
+            if a is None and (pct := parse_percent(t)) is not None:
+                return "discount_rate", "percent", pct
+            return role, "amount", a.value if a else None
+        if role in AMOUNT_ROLES:
+            a = parse_amount(t)
+            return role, "amount", a.value if a else None
+        return role, "id" if role == "hsn_sac" else "text", t or None
+
+    def _ocr_item(self, ctx: Ctx, row: TableRow, index: int) -> LineItem:
+        cfg = ctx.cfg
+        item = LineItem(index=index, page_number=row.page.page_number, table_index=None, row_index=row.row_index,
+                        method="ocr_table", source=row.source, row_text=row.row_text)
+        for role, cell in row.cells.items():
+            name, vtype, value = self._read_ocr_cell(role, cell.display or cell.text)
+            spec = FieldSpec(name, name.replace("_", " "), name in ("description", "amount"), vtype)
+            if value is None:
+                f = resolve(spec, [], cfg)
+                f.status, f.raw_value, f.source, f.bbox_precision = "uncertain", cell.text, cell.evidence, cell.precision
+                f.method = "ocr_table"
+                f.note = f"could not read a {vtype} from '{cell.text}'"
+                article = "an" if vtype[0] in "aeiou" else "a"
+                row.problems.append(f"'{cell.text}' in the {role.replace('_', ' ')} column is not {article} {vtype}")
+            else:
+                f = resolve(spec, [new_cand(cfg, "ocr_table", value, cell.text, cell.evidence, cell.precision,
+                                            cell.order, adjust=cell.adjust, adjust_reason=cell.adjust_reason,
+                                            note=cell.note)], cfg)
+            item.cells[name] = f
+            if role == "quantity" and "unit" not in row.cells and (q := parse_quantity(cell.text)) and q[1]:
+                unit = FieldSpec("unit", "unit", False, "text")
+                item.cells["unit"] = resolve(unit, [new_cand(cfg, "ocr_table", q[1], cell.text, cell.evidence,
+                                                             cell.precision, cell.order, adjust=cell.adjust,
+                                                             adjust_reason=cell.adjust_reason,
+                                                             provenance="normalized")], cfg)
+        for role, header in row.empty_columns:
+            name, vtype, _ = self._read_ocr_cell(role, "")
+            if name in item.cells:
+                continue
+            item.cells[name] = missing(FieldSpec(name, name.replace("_", " "), name == "amount", vtype),
+                                       note=f"the '{header}' column is empty in this row (OCR found no text "
+                                            f"there); not filled in")
+            if name in ("quantity", "unit_price", "amount", "taxable_value", "gross_amount"):
+                row.problems.append(f"'{header}' is empty in this row")
+
+        item.checks = ocr_row_checks(item.cells, cfg)
+        apply_row_checks(item.cells, item.checks, cfg)
+        if row.problems or any(c.passed is False for c in item.checks) or \
+                any(f.status in ("uncertain", "conflict", "invalid") for f in item.cells.values()):
+            item.status = "uncertain"
+        item.note = "; ".join(dict.fromkeys(row.problems + row.notes)) or None
         return item
 
     # --------------------------------------------------- derived / validated
