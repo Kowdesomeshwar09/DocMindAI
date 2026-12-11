@@ -27,6 +27,10 @@ sample_documents/*
 !sample_documents/ocr_test.png
 !sample_documents/sample_scanned_invoice.pdf
 
+# Real invoices for M2 validation and their verified answer keys: confidential.
+# Listed on its own so it stays ignored even if the rules above change.
+sample_documents/real_invoices/
+
 # Secrets / local config
 .env
 .env.*

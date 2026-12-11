@@ -1,0 +1,42 @@
+{
+  "file": "03_medical_bill_scan.pdf",
+  "verified": true,
+  "verified_by": "generator source tests/make_realistic_samples.py (fictional document)",
+  "kind": "scan",
+  "note": "Pharmacy bill, scanned with 1.8 deg tilt and noise. 'Gross Amt' is the subtotal.",
+  "header": {
+    "invoice_number": "7781",
+    "invoice_date": "2026-12-02",
+    "supplier_name": "SAI KRUPA MEDICAL & GENERAL STORES",
+    "customer_name": "Mr. Anil Deshpande",
+    "subtotal": 393.0,
+    "discount": 19.65,
+    "grand_total": 373.35,
+    "cgst_amount": null,
+    "sgst_amount": null,
+    "igst_amount": null
+  },
+  "line_items": [
+    {
+      "description": "Paracetamol 650mg Tab (15)",
+      "batch": "PC2291",
+      "quantity": 2,
+      "unit_price": 32.5,
+      "amount": 65.0
+    },
+    {
+      "description": "Cough Syrup 100ml",
+      "batch": "CS0811",
+      "quantity": 1,
+      "unit_price": 118.0,
+      "amount": 118.0
+    },
+    {
+      "description": "Vitamin C Chewable (30)",
+      "batch": "VC1104",
+      "quantity": 1,
+      "unit_price": 210.0,
+      "amount": 210.0
+    }
+  ]
+}

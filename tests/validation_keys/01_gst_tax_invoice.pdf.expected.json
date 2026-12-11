@@ -1,0 +1,47 @@
+{
+  "file": "01_gst_tax_invoice.pdf",
+  "verified": true,
+  "verified_by": "generator source tests/make_realistic_samples.py (fictional document)",
+  "kind": "digital",
+  "note": "Tally-style GST invoice. Due date is not printed (only '30 Days'), so it is not scored.",
+  "header": {
+    "invoice_number": "SGE/2026-27/0412",
+    "invoice_date": "2026-11-27",
+    "po_reference": "OVH/PO/2026/1187",
+    "supplier_name": "Shree Ganesh Electricals",
+    "supplier_gstin": "27ABJPG4821K1Z3",
+    "customer_name": "Orchid Valley Hospital Pvt Ltd",
+    "customer_gstin": "27AACCO5521M1Z8",
+    "place_of_supply": null,
+    "subtotal": null,
+    "discount": null,
+    "cgst_rate": 9,
+    "cgst_amount": 4626.0,
+    "sgst_rate": 9,
+    "sgst_amount": 4626.0,
+    "igst_rate": null,
+    "igst_amount": null,
+    "total_tax": null,
+    "round_off": null,
+    "grand_total": 60652.0,
+    "amount_in_words": 60652.0
+  },
+  "line_items": [
+    {
+      "description": "LED Panel Light 36W",
+      "hsn_sac": "9405",
+      "quantity": 40,
+      "unit": "Nos",
+      "unit_price": 1150.0,
+      "amount": 46000.0
+    },
+    {
+      "description": "MCB 32A Double Pole",
+      "hsn_sac": "8536",
+      "quantity": 10,
+      "unit": "Nos",
+      "unit_price": 540.0,
+      "amount": 5400.0
+    }
+  ]
+}

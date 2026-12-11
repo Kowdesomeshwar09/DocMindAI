@@ -190,9 +190,21 @@ requests. Details: `WALKTHROUGH.md` section 7.
 
 ```powershell
 python -m pip install -r requirements-dev.txt   # once (adds pytest)
-python -m pytest                                 # 175 tests, ~65 s, generated fixtures only
+python -m pytest                                 # 195 tests, ~100 s, generated fixtures only
 python tests/make_sample_scan.py                 # regenerate the synthetic scanned invoice
 ```
+
+## Validating on real invoices (M2)
+
+Put invoices in `sample_documents\real_invoices\` (git-ignored), write a
+hand-verified answer key for each, then score every extracted value:
+
+```powershell
+python tests/evaluate_invoices.py init sample_documents/real_invoices   # answer-key templates
+python tests/evaluate_invoices.py run  sample_documents/real_invoices   # output\validation\<time>\report.md
+```
+
+Missing values never count as correct. Details: `WALKTHROUGH.md` section 8.10.
 
 ## Rebuilding from scratch
 

@@ -12,6 +12,8 @@ what each piece does, how it works, and why each decision was made.
   the invoice extractor, with arithmetic checks (section 8)
 - **Day 3 (11-12-2026):** Layer 3 M2: invoice line items on scanned and
   photographed pages, rebuilt from OCR boxes (section 8.9)
+- **Day 3, later (11-12-2026):** M2 validation tool for real invoices against
+  hand-verified answer keys (section 8.10)
 
 ### Where things stand now
 
@@ -21,9 +23,9 @@ what each piece does, how it works, and why each decision was made.
 | Layer 1: parsing | Done | 27 |
 | Layer 2: gating and validation (rules `2026.12.10-2`) | Done, tuned once on realistic documents | 47 |
 | Web UI (`python -m app.web --open`) | Done | 18 |
-| Layer 3: extraction, invoices (extractor `2026.12.10-2`) | Invoices done, line items from digital tables and from scanned / photographed pages. Other types not started | 83 |
+| Layer 3: extraction, invoices (extractor `2026.12.10-2`) | Invoices done, line items from digital tables and from scanned / photographed pages. Validation on real invoices waiting for documents. Other types not started | 103 |
 
-**175 tests, all passing.** Changes 1 to 9 are committed on `main`
+**195 tests, all passing.** Changes 1 to 10 are committed on `main`
 (single branch).
 
 ### Change log
@@ -40,6 +42,7 @@ what each piece does, how it works, and why each decision was made.
 | 8 | Local web UI: upload, type + evidence, checks, issues, page viewer with highlighted boxes, re-run, delete | Section 7 |
 | 9 | Layer 3 (M0 + M1): shared core (normalising amounts / dates / words, evidence boxes, candidate choice) and the invoice extractor: 30 fields, line items from ruled tables, 10 arithmetic / cross-field checks, explainable confidence, command line | Section 8 |
 | 10 | Layer 3 M2: line items on scanned / photographed invoices, rebuilt from Layer 1's OCR boxes (header found, tilt removed, columns from header and value positions, wrapped lines, multi-page). Row checks for discount / taxable / CGST / SGST / IGST; empty cells stay `missing`; unreliable tables marked `uncertain`. Schema 1.1 (additive). Snapshot tests prove digital output unchanged | Section 8.9 |
+| 11 | M2 validation: git-ignored `sample_documents/real_invoices/`, answer-key templates, `tests/evaluate_invoices.py` (field, category, row and evidence scores; missing never counted correct; likely cause per failure; page images with boxes). Dry run on the fictional invoices. No extraction rule changed | Section 8.10 |
 
 Git history: `5ad39b8` Layer 2, `22a4387` test-document scripts,
 `33d7989` Layer 2 fixes, `033f4a3` web UI.
@@ -1129,16 +1132,133 @@ A real result (sample 04, the phone photo, in pixels):
 **Cost.** No extra OCR and no model. Rebuilding a table takes a few
 milliseconds; OCR still takes about 3.5 s per page.
 
+### 8.10 Validating M2 on real invoices
+
+Before M3, M2 is checked on real invoices. A person verifies the right
+answers by hand, and a script compares every extracted value with them.
+The script only measures. It does not change any extraction rule.
+
+**Where things go (all git-ignored, never uploaded):**
+
+| What | Where |
+|---|---|
+| Real invoices (PDF, JPG, PNG ...) | `sample_documents\real_invoices\` (its own `.gitignore` line) |
+| Their answer keys | the same folder, `<document>.expected.json` |
+| Reports, page images with boxes, OCR cache | `output\validation\<date_time>\`, `output\validation\cache\` |
+
+**Steps:**
+
+```powershell
+python tests/evaluate_invoices.py init sample_documents/real_invoices            # one empty answer key per document
+python tests/evaluate_invoices.py init sample_documents/real_invoices --prefill  # or: pre-filled from the extractor, NOT verified
+# fill in each *.expected.json from the paper, set "verified": true
+python tests/evaluate_invoices.py run sample_documents/real_invoices             # report in output\validation\<date_time>\report.md
+```
+
+**The answer key.** One JSON file per document.
+
+- A value is what is **printed**: amounts and rates as numbers, dates as
+  `YYYY-MM-DD`.
+- `null` means "not printed on this document". Extracting nothing is then
+  right, and extracting something is `spurious`.
+- A key left out is not evaluated.
+- A value can carry its location, `{"value": 12000, "page": 1, "bbox": [...]}`.
+  Then the evidence box is also checked.
+- Keys with `"verified": false` or any `TODO` left are refused. So a
+  pre-filled key cannot be used until someone has checked it.
+
+**How each printed value is scored:**
+
+| Outcome | Meaning |
+|---|---|
+| `correct` | right value, status `found` |
+| `correct_flagged` | right value, but marked uncertain / invalid (a reviewer looks at it) |
+| `incorrect` | **wrong value marked `found`: a silent error**, the worst case |
+| `incorrect_flagged` | wrong value, but marked for review |
+| `missing` | nothing extracted: status missing or conflict, row not found, or document skipped. **Never counted as correct** |
+
+- **Strict accuracy** = correct / printed values.
+- **Value accuracy** also counts `correct_flagged`.
+- Values that are not printed are counted apart: left empty, or spurious.
+
+**Rows.** Expected and extracted rows are paired in order, by description
+similarity and line total, so a missed or extra row does not shift every
+row after it. Each row is:
+
+- `exact`: every cell correct
+- `exact_flagged`: correct, but some cells flagged
+- `partial`
+- `missed`
+- `extra`
+
+**Comparing values:**
+
+- Numbers must agree within 0.005.
+- Text ignores case, spacing and commas only. A one-letter OCR error is
+  `incorrect`, and the report shows how close it was.
+- IDs (invoice number, GSTIN, HSN) ignore spaces and case.
+
+**Evidence and boxes.** Every extracted value is checked:
+
+- its text is on its page,
+- it has a box inside the page,
+- a cell's box lies inside its row's box, on the row's page.
+
+When the answer key gives a box, the extracted box must be on the same page
+with one box's centre inside the other. Page images with the boxes drawn
+(green correct, orange flagged, red wrong, purple spurious) are saved for
+checking by eye.
+
+**Likely causes.** For each failure the report gives a likely cause,
+worked out from the evidence:
+
+- the document was not sent to the extractor (Layer 2)
+- no item table was found
+- the row was not extracted
+- the cell was read as empty by OCR
+- the value is in the OCR text but was not placed in its row / column
+- the label was not recognised
+- the value is not in the page text (OCR missed it)
+- OCR misread it (close to the right value)
+- the right value is on the page but another was chosen
+- a conflict
+
+These are pointers for a person to confirm, not proof.
+
+**Dry run** (the folder of real invoices is still empty). The 6 fictional
+invoices were scored with answer keys written from the generator's source,
+not from the extractor (`tests/validation_keys/`):
+
+```powershell
+python tests/evaluate_invoices.py run sample_documents/generated --keys tests/validation_keys --title "dry run"
+```
+
+| | Printed values | Strict | Value | Missing | Silent errors |
+|---|---|---|---|---|---|
+| Digital (01, 02) | 43 | 95.3% | 100% | 0 | 0 |
+| Phone photo (04) | 18 | 94.4% | 100% | 0 | 0 |
+| Scans (03, 14, 15) | 65 | 29.2% | 29.2% | 45 | 0 |
+
+- 43 of the 45 missing values come from 14 (blurry) and 15 (sideways).
+  Layer 2 does not send them to the extractor.
+- On 03, the two quantities are printed `1`s that OCR did not read.
+- The supplier name on 03 is an OCR misread (`SAIKRUPA` for `SAI KRUPA`);
+  it is flagged, not silent.
+- All 81 extracted values passed the evidence checks.
+
+These are self-made documents: the dry run tests the tool, **not** the
+accuracy on real invoices.
+
 ---
 
 ## 9. Testing
 
-**175 automated tests**, all passing (about 65 s): 27 for Layer 1 in
+**195 automated tests**, all passing (about 100 s): 27 for Layer 1 in
 `tests/test_parser.py`, 47 for Layer 2 in `tests/test_gating.py`, 18
-for the web UI in `tests/test_web.py` (section 7.5), and 83 for Layer 3:
+for the web UI in `tests/test_web.py` (section 7.5), and 103 for Layer 3:
 `tests/test_extract_core.py` (27), `tests/test_extract_invoice.py` (19),
-`tests/test_extract_golden.py` (5), `tests/test_ocr_tables.py` (26) and
-`tests/test_extract_invoice_ocr.py` (6).
+`tests/test_extract_golden.py` (5), `tests/test_ocr_tables.py` (26),
+`tests/test_extract_invoice_ocr.py` (6) and `tests/test_evaluate_invoices.py` (20).
 
 Layer 3 tests:
 
@@ -1154,6 +1274,7 @@ Layer 3 tests:
 | Other | Same output twice; an OCR'd image end to end (line-level boxes, OCR factor); the command line |
 | Digital output unchanged (M2) | `tests/golden/*.json` were saved from the M1 code **before** any M2 change. Three Tally invoices and two text invoices must still give every saved value; only new keys may be added. `python tests/test_extract_golden.py --update` rewrites them (only after a deliberate change) |
 | Scanned tables, fast (M2) | `tests/test_ocr_tables.py` places OCR lines by hand (text, box, confidence) and builds the page with Layer 1's own reading-order code. Covers: a plain table; tilt -5° to +5° (slope measured within 0.2°), with Layer 1's text mixed up but the table right; 11° marked unreliable; no header; wrapped descriptions (numbers on the first line or centred); empty HSN / Qty left `missing`; OCR confidence 0.55 -> `uncertain`; a planted row error reported, not corrected; `Total Station Survey Kit` / `Discount Coupon Book` kept as items; footer and gap end the table; Disc % / Taxable Value / GST % columns; a two-line `CGST` / `SGST` over `Rate | Amt` header; a merged OCR line split (estimated box) or, if it can't be split, flagged; two pages with a repeated header, a continuation page without one, no continuation after the totals; the real OCR boxes of samples 03 and 04 (`tests/ocr_samples.py`); same output twice; every value's text and box really on its page and inside its row box |
+| The validation tool (M2) | `tests/test_evaluate_invoices.py`: a perfect key scores 100%; a missing value is never correct; a wrong confident value is a silent error with the right cause; flagged values counted apart; spurious values; a missed and an extra row paired correctly; amounts written as text in a key; boxes from a key; broken evidence detected; a skipped document counts everything missing; unverified / TODO / misspelt keys refused; a full run without OCR; templates never usable as they are |
 | Scanned tables, real OCR (M2) | `tests/test_extract_invoice_ocr.py` draws invoices (`tests/scan_invoices.py`: left-aligned headers, right-aligned numbers, ruled) and runs real PaddleOCR + Layers 2 and 3: straight, +2°, -4°, a phone photo (perspective, tilt, shading, blur, JPEG), a 2-page scanned PDF, and a wrapped description with an empty HSN. Each must give the answer key: 3 items, CGST / SGST 2,520.00, total 33,040.00 |
 
 Layer 2 tests mostly build `ParsedDocument` objects straight from text,
@@ -1232,7 +1353,9 @@ Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass   # only this window
 | Same, showing every field, line item and check | `python -m app.extractor path\to\invoice.pdf --fields` |
 | Extract from an existing Layer 1 result | `python -m app.extractor output\sample.parsed.json` |
 | Extract although Layer 2 sent it to review | `python -m app.extractor file.pdf --force` |
-| Run all tests (175) | `python -m pytest` |
+| Run all tests (195) | `python -m pytest` |
+| Answer-key templates for real invoices | `python tests/evaluate_invoices.py init sample_documents/real_invoices` |
+| **Validate extraction against verified keys** | `python tests/evaluate_invoices.py run sample_documents/real_invoices` |
 | Run only the scanned-table tests (fast) | `python -m pytest tests/test_ocr_tables.py` |
 | Make the 17 fictional test documents | `python tests/make_realistic_samples.py` |
 | Score Layer 1 + 2 against an answer key | `python tests/evaluate_samples.py [folder]` |
@@ -1357,13 +1480,16 @@ D:\DocMindAI\
 │   ├── test_extract_golden.py  5 snapshot tests: digital output unchanged (golden\*.json)
 │   ├── test_ocr_tables.py      26 scanned-table tests (hand-placed OCR boxes)
 │   ├── test_extract_invoice_ocr.py 6 scanned-table tests with real OCR
+│   ├── evaluate_invoices.py   M2 validation against verified answer keys
+│   ├── test_evaluate_invoices.py 20 tests of the validation tool
+│   ├── validation_keys\       Answer keys of the fictional invoices (dry run)
 │   ├── scan_invoices.py       Draws fictional scanned / photographed invoices
 │   ├── ocr_samples.py         Real OCR boxes of the fictional samples 03 and 04
 │   ├── golden\                Saved M1 results of the digital test invoices
 │   ├── make_sample_scan.py    Makes the fake scanned invoice
 │   ├── make_realistic_samples.py  Makes the 17 fictional test documents
 │   └── evaluate_samples.py    Scores Layer 1 + 2 against an answer key
-├── sample_documents\          sample.pdf, ocr_test.png, sample_scanned_invoice.pdf
+├── sample_documents\          sample.pdf, ocr_test.png, sample_scanned_invoice.pdf; real_invoices\ (git-ignored)
 ├── output\                    *.parsed.json, *.gating.json, *.extraction.json; web\ = UI uploads
 ├── models\paddlex\            OCR models (~31 MB incl. font)
 ├── requirements.txt           Exact versions (runtime)
